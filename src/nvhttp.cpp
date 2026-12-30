@@ -2491,6 +2491,23 @@ namespace nvhttp {
       }
 
       if (!requested_mode) {
+#ifdef _WIN32
+        if (!primary_busy && !secondary_busy && summary.active_sessions == 0) {
+          const auto virtual_targets = display_device::enumerate_mttvdd_targets();
+          if (virtual_targets.contains(display_device::SIDELANTERN_VDD_DEVICE_ID)) {
+            const auto devices = display_device::enumerate_stream_devices();
+            const bool has_active_primary = std::ranges::any_of(devices, [](const auto &device) {
+              return device.m_info && !device.m_device_id.empty() && !device.m_display_name.empty() && device.m_info->m_primary;
+            });
+            if (!has_active_primary) {
+              auto display = mode_display(stream_mode_e::primary, devices, virtual_targets);
+              if (display.reason.empty()) {
+                return stream_request_t {stream_mode_e::primary, std::move(display), {}, false, pending_primary_takeover, pending_secondary_takeover};
+              }
+            }
+          }
+        }
+#endif
         return stream_request_t {{}, {}, {}, false, pending_primary_takeover, pending_secondary_takeover};
       }
 
@@ -2501,7 +2518,12 @@ namespace nvhttp {
       }
 
       const auto mode = *requested_mode;
-      const auto virtual_targets = mode == stream_mode_e::primary ? display_device::StringSet {} : display_device::enumerate_mttvdd_targets();
+      const auto virtual_targets =
+#ifdef _WIN32
+        display_device::enumerate_mttvdd_targets();
+#else
+        mode == stream_mode_e::primary ? display_device::StringSet {} : display_device::enumerate_mttvdd_targets();
+#endif
       auto devices = display_device::enumerate_stream_devices();
       auto display = mode_display(mode, devices, virtual_targets);
       bool display_woken = false;

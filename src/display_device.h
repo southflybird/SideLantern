@@ -325,12 +325,14 @@ namespace display_device {
    * @param devices Live enumerated display list.
    * @param virtual_device_id Real Windows CCD device ID of the dynamic virtual monitor.
    * @param has_secondary_recovery True when a secondary display recovery snapshot is still pending.
+   * @param allow_sole_when_headless True to permit removing the sole active virtual display when no other device exists in @p devices.
    * @return True when it is safe to remove the virtual monitor immediately.
    */
   [[nodiscard]] bool can_safely_remove_virtual_display(
     const EnumeratedDeviceList &devices,
     std::string_view virtual_device_id,
-    bool has_secondary_recovery
+    bool has_secondary_recovery,
+    bool allow_sole_when_headless = false
   );
 
   /**
@@ -949,6 +951,7 @@ namespace display_device {
     std::function<void(const std::string &, const std::shared_ptr<void> &)> teardown {};  ///< Tears down a simulated dynamic VDD monitor outside locks.
     std::function<StringSet()> sibling_ids {};  ///< Returns active sibling `extend` virtual display IDs.
     std::function<bool(const std::string &)> is_device_still_active {};  ///< Optional override for `can_safely_remove_virtual_display` checks.
+    std::function<bool(const std::string &, const Resolution &)> activate_headless_single_display {};  ///< Optional override for headless zero-active-display CCD activation in unit tests.
   };
 
   /**
