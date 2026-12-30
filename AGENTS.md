@@ -1,3 +1,6 @@
+> **[自用魔改分支说明]** 本仓库为个人魔改分支，请优先阅读 [.agents/rules/custom-fork.md](.agents/rules/custom-fork.md)（含本机 MSYS2 路径、双远程 Git 同步流程、单文件编译部署与无显示器虚拟屏改造规范）。
+> 以下为上游原版 `AGENTS.md` 内容（保持原样以减少后续合并冲突）：
+
 ## SideLantern Worker Skills
 
 - Implementation & local verification: [.agents/skills/worker-dev-conventions/SKILL.md](.agents/skills/worker-dev-conventions/SKILL.md)

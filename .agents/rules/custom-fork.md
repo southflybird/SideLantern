@@ -1,0 +1,113 @@
+# SideLantern 自用魔改分支项目规则与开发记忆
+
+> 本文件是 `D:\ReactWailsGo\SideLantern`（`southflybird/SideLantern`）的长期项目记忆。每次新开对话请优先遵循本文件与仓库根目录 [AGENTS.md](../../AGENTS.md) 中的约定；如与上游规则冲突（如 MSYS2 路径、自用分支策略），以本文件为准。
+
+---
+
+## 1. 项目定位与 Git 双远程同步铁律
+
+- **项目定位**：基于开源项目 [Xu-Perry/SideLantern](https://github.com/Xu-Perry/SideLantern) 的**个人自用魔改分支**，核心目标是为无物理显示器的 `BIRD-PC` 实现“无显示器时自动通过 `SideLanternVDD` 创建并接管虚拟主屏串流”。
+- **双远程仓库结构**：
+  - `upstream`：`https://github.com/Xu-Perry/SideLantern.git`（原作者上游，**只读拉取**，禁止推送）
+  - `origin`：`https://github.com/southflybird/SideLantern.git`（个人 GitHub Fork，用于云端备份与跨机同步）
+- **分支纪律**：
+  - **`master` 分支永远保持 100% 纯净上游代码**，严禁在 `master` 上提交任何自定义改动。
+  - 所有自用魔改（含本规则文件）一律提交在 **`custom/headless-vdd`** 分支上。
+  - 每个自定义提交保持小而专注，便于后续 rebase 升级。
+- **同步上游升级标准流程**：
+  1. `git fetch upstream`
+  2. `git checkout master`；`git merge --ff-only upstream/master`；`git push origin master`
+  3. `git checkout custom/headless-vdd`；`git rebase master`（如遇冲突，对照两边意图合并后跑单元测试）
+  4. 按第 4 节命令同步更新 Windows 必需的 8 个核心子模块
+  5. 重编 `sunshine.exe` 并验证通过后，再 `git push --force-with-lease origin custom/headless-vdd`
+- **Antigravity 协作注意**：在本项目中新建对话请始终选择 **Local mode（本地模式）**，不要选 `New worktree mode`（避免子模块为空及 C++ 编译缓存失效）。
+
+---
+
+## 2. 本机运行环境与工具链基线（BIRD-PC）
+
+- **定位**：纯 Windows 11 本机个人自用，无需兼容 macOS / Linux / 低配电脑。
+- **硬件配置**：
+  - CPU：**AMD Ryzen 9 5950X**（16 核 32 线程）
+  - GPU：**NVIDIA GeForce RTX 5070 Ti**（16 GB VRAM，Blackwell **`sm_120`** 架构）
+  - 内存：**128 GB RAM**
+- **终端与 Shell**：**Windows PowerShell 5.1**（严禁使用 `&&`、`||`、`rm -rf`、`head -n` 等 bash 专有语法；多条命令用 `;` 分隔并检查 `$LASTEXITCODE`）。
+- **MSYS2 UCRT64 真实路径**（⚠️ 上游 `AGENTS.md` 硬编码的 `C:\msys64` 在本机**不存在**！）：
+  - 本机路径：`C:\Users\dingb\AppData\Local\Programs\msys64`
+  - Windows C++ 编译与测试命令统一前缀：
+    ```powershell
+    C:\Users\dingb\AppData\Local\Programs\msys64\msys2_shell.cmd -defterm -here -no-start -ucrt64 -c "<command>"
+    ```
+  - 首次编译前需确认已安装 `cmake`、`ninja`、`pkgconf`、`boost`、`cppwinrt`、`curl-winssl`、`miniupnpc`、`MinHook`、`nlohmann-json`、`onevpl`、`openssl`、`opus`、`sdl3`、`toolchain` 等 UCRT64 依赖包。
+- **国内网络镜像优先**：MSYS2 `pacman` 优先清华/阿里云镜像，Python/uv 优先阿里云 PyPI 镜像，HuggingFace 优先 `hf-mirror.com`，GitHub 下载失败可回退代理镜像。
+
+---
+
+## 3. 单文件编译与安全部署规则（严禁乱动已装驱动）
+
+- **本机已安装的正式版 SideLantern**：
+  - 安装目录：`C:\Program Files\SideLantern`（版本基线：`0.0.6-rc.6`，NSIS 安装器已锁定 ACL，普通用户只读）
+  - 后台守护服务：`SideLanternService`（运行 `C:\Program Files\SideLantern\resources\engine\sunshine.exe`）
+  - 虚拟显示驱动：`SideLanternVDD`（已签名安装就绪，`ProbeVirtualDisplay.exe` 返回 `present 1 / driver sidelantern-vdd`）
+- **只编核心 `sunshine.exe`**：
+  - 除非用户明确要求，**严禁**重新编译/重签 `SideLanternVDD` 驱动或重打全量 NSIS 安装包（否则会产生新临时证书导致本机驱动校验冲突）。
+  - 所有 CMake 构建目录统一放在 `cmake-build-ucrt64`（满足上游 `cmake-build-` 前缀要求），仅编译 `sunshine` 与 `test_sunshine`：
+    ```bash
+    cmake -B cmake-build-ucrt64 -G Ninja -S . -DCMAKE_BUILD_TYPE=Release -DBUILD_DOCS=OFF -DBUILD_TESTS=ON -DBUILD_WERROR=ON -DSUNSHINE_ENABLE_TRAY=OFF -DSUNSHINE_BUILD_WIX_PACKAGE=OFF -DSUNSHINE_ASSETS_DIR=assets
+    ninja -C cmake-build-ucrt64 sunshine test_sunshine
+    ```
+- **测试与部署边界**：
+  - **调试阶段**：优先使用开发共存端口 **`48989`** 独立启动测试实例，避免影响正式服务（端口 `47989`）。
+  - **部署阶段**：以管理员权限停止 `SideLanternService` → 首次备份原版 `sunshine.exe` 为 `sunshine.exe.bak` → 覆盖新版 `resources\engine\sunshine.exe` → 启动 `SideLanternService`。
+  - **禁止点击软件内自动更新（Updater）**：否则会把魔改版 `sunshine.exe` 覆盖回官方原版；升级外壳/驱动时应先装新版安装包，再覆盖同步重编后的魔改 `sunshine.exe`。
+
+---
+
+## 4. Windows 必需的 8 个核心子模块（禁止全量 `--recursive` 拉全部 19 个）
+
+上游仓库共有 19 个子模块，包含大量 iOS / Linux / Wayland 仓库。本机仅需初始化以下 **8 个 Windows 核心子模块**：
+
+- `third-party/build-deps`
+- `third-party/libdisplaydevice`
+- `third-party/libvirtualhid`
+- `third-party/lizardbyte-common`
+- `third-party/moonlight-common-c`
+- `third-party/Simple-Web-Server`
+- `third-party/nvapi`
+- `third-party/ViGEmClient`
+
+浅拉取命令（单个失败时仅对该子模块去掉 `--depth 1` 重试）：
+
+```powershell
+git submodule update --init --recursive --depth 1 -- third-party/build-deps third-party/libdisplaydevice third-party/libvirtualhid third-party/lizardbyte-common third-party/moonlight-common-c third-party/Simple-Web-Server third-party/nvapi third-party/ViGEmClient
+```
+
+---
+
+## 5. 上游 C++ 硬约束
+
+- **编译警告即错误**：CI / 本地构建默认开启 `-DBUILD_WERROR=ON`。
+- **强制 Doxygen 注释**：所有新增或修改的函数、结构体、字段必须配齐 Doxygen 注释（块注释 `/** @brief ... */`，行内注释 `///< ...`），否则构建可能失败。
+- **单元测试规范**：测试文件通过相对路径 `#include "tests/tests_common.h"`（严禁直接 `#include <gtest/gtest.h>`），按 `// test includes`、`// standard includes`、`// lib includes`、`// local includes` 分组排列头文件；修改行为时同步补充/更新 `tests/unit/test_display_device.cpp` 等回归测试，并运行 `test_sunshine.exe`。
+- **兼容性底线**：保持对原版 Moonlight 客户端、常规带物理显示器场景以及 `SideLanternVDD` 多屏共存模式的完全兼容。
+
+---
+
+## 6. 第二阶段「无物理显示器直连虚拟屏」魔改范围与边界坑
+
+- **核心修改点**（主要集中在 `src/display_device.cpp`，必要时配合 `src/nvhttp.cpp` 与 `tests/unit/test_display_device.cpp`）：
+  1. **`select_stream_display()` 零主屏放行**：当 `primary == devices.end()`（无物理活动主屏）且 `virtual_targets` 包含 `SIDELANTERN_VDD_DEVICE_ID` 时，不再直接拦截返回 `primary_display_unavailable` / `secondary_display_unavailable`，允许 `extend` / `secondary` / `primary` 走 `SIDELANTERN_VDD_DEVICE_ID`（`needs_activation = true`）。
+  2. **空拓扑激活（`SetDisplayConfig`）**：当前无任何活动显示器时，调用 `IOCTL_ADD_VIRTUAL_DISPLAY` 挂载 `SideLanternVDD` 后直接以单屏主拓扑 `{{real_id}}` 激活并应用分辨率/刷新率，而不是依赖现有活动拓扑扩展。
+  3. **断流清理与保活**：在 `teardown_sidelantern_vdd_session` / `can_safely_remove_active_sidelantern_vdd_unlocked` / `flush_pending_revert` 中正确处理“无物理显示器可恢复”的情况，防止卸载保护死锁或重启后无屏锁屏态无法接管。
+- **已知 OS 边界坑（魔改也无法绕过 Windows 自身机制）**：
+  - 挂着 Windows RDP（3389 / `rdp-tcp#0`）期间，RDP 会接管桌面图形上下文，`sunshine.exe` 运行在 Console 会话中看不到 RDP 桌面；用完 RDP 仍需管理员执行 `tscon 1 /dest:console` 将会话交回本地控制台。
+  - 若以后接入实体显示器，行为必须自动回到正常有屏逻辑。
+
+---
+
+## 7. 测试环境与沟通约定
+
+- **EasyTier 组网测试节点**（系统级 EasyTier）：
+  - 被控端（本机）：`BIRD-PC`，EasyTier IP `10.144.144.2`（目前无物理显示器）
+  - 主控端（测试机）：`DESKTOP-DKG5ITG`，EasyTier IP `10.144.144.1`，支持免密 SSH：`ssh dingbao@10.144.144.1`
+- **沟通风格**：用户为编程小白，解释方案、报错原因、Git 概念和改动影响时请使用**通俗直白的中文**，少堆砌生僻术语；涉及较大改动或存在多种取舍时先说明影响并征得确认。
