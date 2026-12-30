@@ -38,7 +38,7 @@
     ```powershell
     C:\Users\dingb\AppData\Local\Programs\msys64\msys2_shell.cmd -defterm -here -no-start -ucrt64 -c "<command>"
     ```
-  - 首次编译前需确认已安装 `cmake`、`ninja`、`pkgconf`、`boost`、`cppwinrt`、`curl-winssl`、`miniupnpc`、`MinHook`、`nlohmann-json`、`onevpl`、`openssl`、`opus`、`sdl3`、`toolchain` 等 UCRT64 依赖包。
+  - 首次编译前需确认已安装 `cmake`、`ninja`、`ccache`、`pkgconf`、`boost`、`cppwinrt`、`curl-winssl`、`miniupnpc`、`MinHook`、`nlohmann-json`、`libvpl`（注意：新版 MSYS2 中 `onevpl` 已更名为 `libvpl`）、`openssl`、`opus`、`sdl3`、`toolchain` 等 UCRT64 依赖包；若需离线编译静态 FFmpeg，另需安装 `diffutils`、`make`、`patch`、`tar`、`mingw-w64-ucrt-x86_64-meson`、`mingw-w64-ucrt-x86_64-nasm`。
 - **国内网络镜像优先**：MSYS2 `pacman` 优先清华/阿里云镜像，Python/uv 优先阿里云 PyPI 镜像，HuggingFace 优先 `hf-mirror.com`，GitHub 下载失败可回退代理镜像。
 
 ---
@@ -56,8 +56,13 @@
     cmake -B cmake-build-ucrt64 -G Ninja -S . -DCMAKE_BUILD_TYPE=Release -DBUILD_DOCS=OFF -DBUILD_TESTS=ON -DBUILD_WERROR=ON -DSUNSHINE_ENABLE_TRAY=OFF -DSUNSHINE_BUILD_WIX_PACKAGE=OFF -DSUNSHINE_ASSETS_DIR=assets
     ninja -C cmake-build-ucrt64 sunshine test_sunshine
     ```
+  - **本机离线静态 FFmpeg 注意**：BIRD-PC 上 `release-assets.githubusercontent.com` 被解析到 `::1`，CMake 自动下载预编译 FFmpeg 会失败。可改用仓库自带脚本 `./scripts/build-trimmed-ffmpeg.sh --profile sunshine --cache-dir cmake-build-ucrt64/ffmpeg-cache --work-dir cmake-build-ucrt64/ffmpeg-work --output-dir cmake-build-ucrt64/trimmed-ffmpeg --jobs 32` 本地编出 `ffmpeg-sunshine`（`opus-1.6.1.tar.gz` 可从 `https://downloads.xiph.org/releases/opus/opus-1.6.1.tar.gz` 预下载到缓存目录），配置时传入 `-DFFMPEG_PREPARED_BINARIES="D:/ReactWailsGo/SideLantern/cmake-build-ucrt64/trimmed-ffmpeg/ffmpeg-sunshine"`。
+  - **纯静态单文件**：编出的 `cmake-build-ucrt64/sunshine.exe` 仅依赖 Windows 系统 DLL，可直接单文件备份替换正式版。
 - **测试与部署边界**：
   - **调试阶段**：优先使用开发共存端口 **`48989`** 独立启动测试实例，避免影响正式服务（端口 `47989`）。
+  - **两个实测防呆坑**：
+    1. SideLantern 已移除 Sunshine 原版 `assets/web/` 网页前端，浏览器打开 `:48990` / `:47990` 必然白屏；独立测试配对需用 `--creds` + `POST /api/pin`，或直接备份替换正式版 `sunshine.exe` 复用既有配对与服务权限。
+    2. Windows PowerShell 5.1 的 `Set-Content -Encoding UTF8` 会写入 UTF-8 BOM，导致 `sunshine.conf` 第一行（如 `port = 48989`）解析失败并静默回退默认端口；写配置文件务必使用无 BOM 编码（如 ASCII 或 `[System.Text.UTF8Encoding]::new($false)`）。
   - **部署阶段**：以管理员权限停止 `SideLanternService` → 首次备份原版 `sunshine.exe` 为 `sunshine.exe.bak` → 覆盖新版 `resources\engine\sunshine.exe` → 启动 `SideLanternService`。
   - **禁止点击软件内自动更新（Updater）**：否则会把魔改版 `sunshine.exe` 覆盖回官方原版；升级外壳/驱动时应先装新版安装包，再覆盖同步重编后的魔改 `sunshine.exe`。
 
@@ -99,6 +104,11 @@ git submodule update --init --recursive --depth 1 -- third-party/build-deps thir
   1. **`select_stream_display()` 零主屏放行**：当 `primary == devices.end()`（无物理活动主屏）且 `virtual_targets` 包含 `SIDELANTERN_VDD_DEVICE_ID` 时，不再直接拦截返回 `primary_display_unavailable` / `secondary_display_unavailable`，允许 `extend` / `secondary` / `primary` 走 `SIDELANTERN_VDD_DEVICE_ID`（`needs_activation = true`）。
   2. **空拓扑激活（`SetDisplayConfig`）**：当前无任何活动显示器时，调用 `IOCTL_ADD_VIRTUAL_DISPLAY` 挂载 `SideLanternVDD` 后直接以单屏主拓扑 `{{real_id}}` 激活并应用分辨率/刷新率，而不是依赖现有活动拓扑扩展。
   3. **断流清理与保活**：在 `teardown_sidelantern_vdd_session` / `can_safely_remove_active_sidelantern_vdd_unlocked` / `flush_pending_revert` 中正确处理“无物理显示器可恢复”的情况，防止卸载保护死锁或重启后无屏锁屏态无法接管。
+- **第二阶段落地状态（已完成并实测通过）**：
+  - 无显示器直连 `SideLanternVDD`（含空拓扑 `activate_headless_single_display`、零主屏 `select_stream_display` 放行、锁屏门控绕过、`active_primary_vdd_key` 与真无头安全卸载 `allow_sole_when_headless`，以及原版 Moonlight 省略模式自动走无头 `primary`）已实现并提交。
+  - 顺手修复上游 Windows 隐藏死锁：`promote_secondary_display_unlocked()` 持有非递归 `DD_DATA.mutex` 调用 `enumerate_mttvdd_targets()` 会自死锁，已拆出 `enumerate_mttvdd_targets_unlocked()`（`*Display*:*Nvhttp*:*NVHttp*` 共 245/245 单测通过）。
+  - **实测调优经验**：4K 下 30 FPS 鼠标明显发飘（帧间隔 33.3 ms + 视频流光标延迟），切到 **120 Hz** 后跟手度接近本地；静态桌面码率偏高（500~700 KB/s）根因是 `minimum_fps_target` 默认为 0 时按 `fps / 2` 保底编码（120Hz 静态也编 60 帧/秒），可在 `C:\ProgramData\SideLantern\sunshine.conf` 中调低 `minimum_fps_target`（如 `5`~`10`）大幅省流量。
+  - **当前已知产品限制**：SideLantern 剪贴板同步（v1）仅支持纯 UTF-8 文本（最大 1 MiB），不支持图片/富文本/文件粘贴。
 - **已知 OS 边界坑（魔改也无法绕过 Windows 自身机制）**：
   - 挂着 Windows RDP（3389 / `rdp-tcp#0`）期间，RDP 会接管桌面图形上下文，`sunshine.exe` 运行在 Console 会话中看不到 RDP 桌面；用完 RDP 仍需管理员执行 `tscon 1 /dest:console` 将会话交回本地控制台。
   - 若以后接入实体显示器，行为必须自动回到正常有屏逻辑。
