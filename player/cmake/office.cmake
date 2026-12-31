@@ -22,6 +22,7 @@ target_sources(moonlight-common-c PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/offic
 office_hook(SdpGenerator [=[    err |= addAttributeString(&optionHead, "x-nv-video[0].maxFPS", payloadStr);]=] [=[
     if (IS_SUNSHINE() && sl_office_requested()) {
         err |= addAttributeString(&optionHead, SL_OFFICE_ATTRIBUTE, SL_OFFICE_VERSION);
+        err |= addAttributeString(&optionHead, SL_OFFICE_FEC_ATTRIBUTE, "1");
     }]=])
 office_hook(ControlStream [=[            // Process HDR data immediately]=] [=[
             if (encryptedControlStream && ctlHdr->type == SL_OFFICE_PACKET) {

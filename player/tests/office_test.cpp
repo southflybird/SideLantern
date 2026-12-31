@@ -117,6 +117,6 @@ bool test_office_cursor() {
   sl_office_receive(&hidden, 1);
   const auto legacy = announcement(false);
   sl_office_receive(&hidden, 1);
-  return !legacy.empty() && legacy.find(SL_OFFICE_ATTRIBUTE) == std::string::npos &&
+  return sdp.find("a=x-sidelantern-office-fec:1") != std::string::npos && !legacy.empty() && legacy.find(SL_OFFICE_ATTRIBUTE) == std::string::npos &&
          !sl_office_requested() && sl_office_shape() == SL_VIDEO_CURSOR;
 }

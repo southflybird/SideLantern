@@ -312,6 +312,7 @@ namespace stream {
         }
       }
       last_rtt_ms_ = rtt_ms;
+      last_rtt_time_ = now;
 
       const double min_rtt = static_cast<double>(*min_rtt_ms_);
       const double inflated_threshold = min_rtt + std::max(25.0, min_rtt * 0.6);
@@ -347,11 +348,25 @@ namespace stream {
       min_rtt_time_.reset();
       next_window_min_rtt_ms_.reset();
       last_rtt_ms_.reset();
+      last_rtt_time_.reset();
       rtt_inflated_samples_ = 0;
       rtt_inflation_start_.reset();
       last_backoff_time_.reset();
       last_recovery_time_.reset();
       sustained_loss_fec_boost_ = false;
+      last_impairment_time_ = now;
+    }
+
+    /** @brief Require recent healthy RTT and ten clean seconds before reducing small-frame parity. */
+    [[nodiscard]] bool allow_office_parity_reduction(time_point now = clock_t::now()) const {
+      std::lock_guard lock {mutex_};
+      return last_rtt_time_ && now >= *last_rtt_time_ && now - *last_rtt_time_ <= std::chrono::seconds(2) &&
+             now - last_impairment_time_ >= std::chrono::seconds(10) && is_rtt_normal_locked();
+    }
+
+    /** @brief A recovered video packet still invalidates the clean-link observation. */
+    void on_frame_fec_status(time_point now = clock_t::now()) {
+      std::lock_guard lock {mutex_};
       last_impairment_time_ = now;
     }
 
@@ -543,6 +558,7 @@ namespace stream {
     int current_bitrate_kbps_ = 0;  ///< ABR-recommended bitrate in kbps.
     int active_encoder_bitrate_kbps_ = 0;  ///< Bitrate currently applied on the encoder in kbps.
 
+    std::optional<time_point> last_rtt_time_;  ///< A stale RTT cannot qualify for reduced parity.
     int consecutive_loss_windows_ = 0;  ///< Consecutive `IDX_LOSS_STATS` windows with `loss_count > 0`.
     int consecutive_heavy_loss_windows_ = 0;  ///< Consecutive `IDX_LOSS_STATS` windows with `loss_count >= 5`.
     bool sustained_loss_fec_boost_ = false;  ///< Whether sustained loss triggered elevated FEC redundancy.

@@ -37,6 +37,7 @@ extern "C" {
 #include "logging.h"
 #include "manual_video_settings.h"
 #include "nvenc/nvenc_encoder.h"
+#include "office_pacing.h"
 #include "platform/common.h"
 #include "stream_congestion.h"
 #include "sync.h"
@@ -2634,7 +2635,7 @@ namespace video {
     while (capture_ctx_queue->running()) {
       bool artificial_reinit = false;
 
-      auto push_captured_image_callback = [&capture_ctxs, &capture_ctx_queue, &switch_display_event, &force_reinit, &artificial_reinit](std::shared_ptr<platf::img_t> &&img, bool frame_captured) {
+      auto push_captured_image_callback = [&disp, &capture_ctxs, &capture_ctx_queue, &switch_display_event, &force_reinit, &artificial_reinit](std::shared_ptr<platf::img_t> &&img, bool frame_captured) {
         KITTY_WHILE_LOOP(auto capture_ctx = std::begin(capture_ctxs), capture_ctx != std::end(capture_ctxs), {
           if (!capture_ctx->images->running()) {
             capture_ctx = capture_ctxs.erase(capture_ctx);
@@ -2642,6 +2643,9 @@ namespace video {
             continue;
           }
 
+          if (const auto &office = capture_ctx->config.office_cursor) {
+            office->local.store(disp->cursor_free.load());
+          }
           if (frame_captured) {
             capture_ctx->images->raise(img);
           }
@@ -3490,6 +3494,7 @@ namespace video {
     }
 
     bool session_encoded_any_frame = false;
+    office::cadence cadence;
 
     while (true) {
       bool requested_idr_frame = false;
@@ -3569,7 +3574,9 @@ namespace video {
         if (const auto deferred_wait = session->deferred_recovery_idr_wait()) {
           wait_timeout = (std::min) (wait_timeout, std::chrono::duration<double, std::milli> {*deferred_wait});
         }
-        if (auto img = images->pop(wait_timeout)) {
+        if (auto img = cadence.next(*images, wait_timeout, config.office_cursor, [&] {
+              return immediate_idr || idr_events->peek() || invalidate_ref_frames_events->peek() || reinit_event.peek() || shutdown_event->peek();
+            })) {
           frame_timestamp = img->frame_timestamp;
           if (session->convert(*img)) {
             BOOST_LOG(error) << "Could not convert image"sv;
@@ -4100,9 +4107,6 @@ namespace video {
         continue;
       }
       display->capture_subscribers.store(ref.entry->subscriber_count.load(std::memory_order_acquire), std::memory_order_release);
-      if (config.office_cursor) {
-        config.office_cursor->store(display->cursor_free);
-      }
 
       auto &encoder = *ref->encoder_p;
 

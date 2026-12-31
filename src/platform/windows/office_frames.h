@@ -8,11 +8,16 @@
 #include <wrl/client.h>
 
 namespace office {
-  /** @brief Single capture-thread GPU resources. Recreated with every WGC display. */
+  /** @brief Single capture-thread GPU resources. Recreated with every DXGI or WGC display. */
   class frame_filter {
   public:
     /** @brief Compare all RGB pixels on the capture device, reading back only one DWORD. */
     bool duplicate(ID3D11DeviceContext *context, ID3D11Texture2D *frame);
+
+    /** @brief Number of changed 16x16 tiles in the last comparison, zero for an unknown result. */
+    unsigned changed_tiles() const {
+      return tiles;
+    }
 
   private:
     /** @brief Allocate typed texture views, a change flag and a CPU-readable copy of the flag. */
@@ -27,7 +32,8 @@ namespace office {
     image previous;  ///< Last captured desktop.
     image current;  ///< Incoming desktop scratch texture.
     Microsoft::WRL::ComPtr<ID3D11ComputeShader> shader;  ///< Pixel equality kernel.
-    Microsoft::WRL::ComPtr<ID3D11Buffer> flag;  ///< One nonzero value means the image changed.
+    unsigned tiles = 0;  ///< Last GPU reduction, read on the capture thread only.
+    Microsoft::WRL::ComPtr<ID3D11Buffer> flag;  ///< GPU count of changed tiles.
     Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> output;  ///< Writable GPU flag.
     Microsoft::WRL::ComPtr<ID3D11Buffer> result;  ///< Staging buffer for the single flag.
     bool disabled = false;  ///< Never suppress frames after a GPU error.

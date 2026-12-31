@@ -30,6 +30,7 @@
 #include "mic_relay.h"
 #include "network.h"
 #include "nvenc/nvenc_config.h"
+#include "office_transport.h"
 #include "platform/common.h"
 #include "process.h"
 #include "stream.h"
@@ -1234,6 +1235,14 @@ namespace stream {
       BOOST_LOG(debug) << "type [IDX_START_B]"sv;
     });
 
+    // Inbound Moonlight recovery feedback uses the same ID as outbound RGB LEDs.
+    server->map(SS_FRAME_FEC_PTYPE, [](session_t *session, const std::string_view &payload) {
+      const auto &request = session->config.monitor.office_cursor;
+      if (request && request->small_fec && session->congestion && payload.size() == sizeof(SS_FRAME_FEC_STATUS)) {
+        session->congestion->on_frame_fec_status();
+      }
+    });
+
     server->map(packetTypes[IDX_LOSS_STATS], [&](session_t *session, const std::string_view &payload) {
       if (payload.size() < sizeof(int32_t) * 4) {
         return;
@@ -1244,7 +1253,7 @@ namespace stream {
 
       auto lastGoodFrame = stats[3];
 
-      if (config::stream.adaptive_streaming && session->congestion) {
+      if ((config::stream.adaptive_streaming || session->config.monitor.office_cursor) && session->congestion) {
         session->congestion->on_loss_stats(count, stats[1], std::chrono::steady_clock::now());
       }
 
@@ -1260,7 +1269,7 @@ namespace stream {
     server->map(packetTypes[IDX_REQUEST_IDR_FRAME], [&](session_t *session, const std::string_view &payload) {
       BOOST_LOG(debug) << "type [IDX_REQUEST_IDR_FRAME]"sv;
 
-      if (config::stream.adaptive_streaming && session->congestion) {
+      if ((config::stream.adaptive_streaming || session->config.monitor.office_cursor) && session->congestion) {
         session->congestion->on_idr_request(std::chrono::steady_clock::now());
       }
 
@@ -1275,7 +1284,7 @@ namespace stream {
       auto firstFrame = frames[0];
       auto lastFrame = frames[1];
 
-      if (config::stream.adaptive_streaming && session->congestion) {
+      if ((config::stream.adaptive_streaming || session->config.monitor.office_cursor) && session->congestion) {
         session->congestion->on_rfi_request(std::chrono::steady_clock::now());
       }
 
@@ -1310,6 +1319,7 @@ namespace stream {
         std::copy(payload.end() - 16, payload.end(), std::begin(iv));
       }
 
+      office::observe_input(session->config.monitor.office_cursor, plaintext);
       input::passthrough(session->input, std::move(plaintext));
     });
 
@@ -1373,6 +1383,7 @@ namespace stream {
       // IDX_INPUT_DATA callback will attempt to decrypt unencrypted data, therefore we need pass it directly
       if (type == packetTypes[IDX_INPUT_DATA]) {
         plaintext.erase(std::begin(plaintext), std::begin(plaintext) + 4);
+        office::observe_input(session->config.monitor.office_cursor, plaintext);
         input::passthrough(session->input, std::move(plaintext));
       } else {
         server->call(type, session, next_payload, true);
@@ -1436,7 +1447,7 @@ namespace stream {
 #ifdef _WIN32
             if (const auto &request = session->config.monitor.office_cursor) {
               poll_cursor = true;
-              session->control.cursor.update(now, request->load(), office::current_shape, [session](sl_cursor_shape shape) {
+              session->control.cursor.update(now, request->local.load(), office::current_shape, [session](sl_cursor_shape shape) {
                 const std::array<std::uint8_t, 5> message {
                   SL_OFFICE_PACKET & 0xff,
                   SL_OFFICE_PACKET >> 8,
@@ -1464,7 +1475,11 @@ namespace stream {
               send_hdr_mode(session, std::move(hdr_info));
             }
 
-            if (config::stream.adaptive_streaming && session->congestion && session->control.peer && session->control.peer->state == ENET_PEER_STATE_CONNECTED && session->control.peer->lastReceiveTime > 0 && session->control.peer->roundTripTime > 0 && (session->control.last_rtt_sample_time == std::chrono::steady_clock::time_point {} || (now - session->control.last_rtt_sample_time) >= 500ms)) {
+            const auto peer = session->control.peer;
+            const bool sample_rtt = config::stream.adaptive_streaming || session->config.monitor.office_cursor;
+            const bool sample_due = session->control.last_rtt_sample_time == std::chrono::steady_clock::time_point {} || now - session->control.last_rtt_sample_time >= 500ms;
+            const bool active_peer = peer && peer->state == ENET_PEER_STATE_CONNECTED && peer->lastReceiveTime > 0 && peer->roundTripTime > 0;
+            if (sample_rtt && session->congestion && sample_due && active_peer && (!session->config.monitor.office_cursor || enet_time_get() - peer->lastReceiveTime <= 1500)) {
               session->control.last_rtt_sample_time = now;
               session->congestion->on_rtt_sample(static_cast<int>(session->control.peer->roundTripTime), now);
             }
@@ -1917,13 +1932,11 @@ namespace stream {
 
       try {
         size_t frame_shards_count = 0;
-        const size_t min_required_fec_packets = session->config.minRequiredFecPackets > 0 ?
-                                                  static_cast<size_t>(session->config.minRequiredFecPackets) :
-                                                  0U;
+        const auto min_required_fec_packets = office::parity_floor(session->config.minRequiredFecPackets, session->config.monitor.office_cursor, frame_header.frameType, (payload.size() + blocksize - 1) / blocksize, fecPercentage, session->congestion.get());
         for (int x = 0; x < fec_blocks_needed; ++x) {
           const auto data_shards = (fec_blocks[x].size() + blocksize - 1) / blocksize;
           auto parity_shards = (data_shards * fecPercentage + 99) / 100;
-          if (fecPercentage != 0 && parity_shards < min_required_fec_packets) {
+          if (fecPercentage != 0 && parity_shards < static_cast<size_t>(min_required_fec_packets)) {
             parity_shards = min_required_fec_packets;
           }
           frame_shards_count += data_shards + parity_shards;
@@ -1991,7 +2004,7 @@ namespace stream {
 
           frame_fec_latency_logger.first_point_now();
           // If video encryption is enabled, we allocate space for the encryption header before each shard
-          auto shards = fec::encode(current_payload, blocksize, fecPercentage, session->config.minRequiredFecPackets, session->video.cipher ? sizeof(video_packet_enc_prefix_t) : 0);
+          auto shards = fec::encode(current_payload, blocksize, fecPercentage, min_required_fec_packets, session->video.cipher ? sizeof(video_packet_enc_prefix_t) : 0);
           frame_fec_latency_logger.second_point_now_and_log();
 
           auto peer_address = session->video.peer.address();

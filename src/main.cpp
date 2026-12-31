@@ -43,6 +43,9 @@
 #include "network.h"
 #include "nvhttp.h"
 #include "platform/permissions.h"
+#ifdef _WIN32
+  #include "platform/windows/office_worker.h"
+#endif
 #ifdef __APPLE__
   #include "platform/macos/misc.h"
 #endif
@@ -189,6 +192,11 @@ void mainThreadLoop(const std::shared_ptr<safe::event_t<bool>> &shutdown_event) 
  * @return Process or platform callback exit code.
  */
 int main(int argc, char *argv[]) {
+#ifdef _WIN32
+  if (argc >= 2 && std::strcmp(argv[1], office::worker_switch) == 0) {
+    return office::run_worker(argc, argv);
+  }
+#endif
 #ifdef __linux__
   const bool privileged_execution = getauxval(AT_SECURE) != 0 || platf::has_elevated_privileges(true);
   if (privileged_execution && !platf::sanitize_process_environment()) {

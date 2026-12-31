@@ -1,6 +1,6 @@
 /**
  * @file src/platform/windows/office_frames.cpp
- * @brief Compare two WGC surfaces on the GPU without hashing or sampling text.
+ * @brief Count changed desktop tiles on the GPU without hashing or sampling text.
  */
 #include "office_frames.h"
 
@@ -26,7 +26,7 @@ namespace office {
           InterlockedOr(tile, 1);
         }
         GroupMemoryBarrierWithGroupSync();
-        if (index == 0 && tile != 0) InterlockedOr(changed[0], 1);
+        if (index == 0 && tile != 0) InterlockedAdd(changed[0], 1);
       }
     )";
   }  // namespace
@@ -69,6 +69,7 @@ namespace office {
   }
 
   bool frame_filter::duplicate(ID3D11DeviceContext *context, ID3D11Texture2D *frame) {
+    tiles = 0;
     if (disabled) {
       return false;
     }
@@ -105,9 +106,9 @@ namespace office {
       disabled = true;
       return false;
     }
-    const bool equal = *static_cast<const UINT *>(mapped.pData) == 0;
+    tiles = *static_cast<const UINT *>(mapped.pData);
     context->Unmap(result.Get(), 0);
     std::swap(previous, current);
-    return equal;
+    return tiles == 0;
   }
 }  // namespace office

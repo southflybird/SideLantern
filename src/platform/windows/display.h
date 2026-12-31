@@ -16,9 +16,14 @@
 
 // local includes
 #include "office_frames.h"
+#include "office_pointer.h"
 #include "src/platform/common.h"
 #include "src/utility.h"
 #include "src/video.h"
+
+namespace office {
+  class user_capture;
+}
 
 namespace platf::dxgi {
   /**
@@ -751,6 +756,12 @@ namespace platf::dxgi {
     gpu_cursor_t cursor_alpha;  ///< Cursor alpha.
     gpu_cursor_t cursor_xor;  ///< Cursor xor.
 
+    bool office_capture = false;  ///< Skip host composition only in negotiated desktop sessions.
+    bool retry_office_wgc = false;  ///< Return to the user worker after a secure desktop transition.
+    std::chrono::steady_clock::time_point next_desktop_check {};  ///< Limit desktop queries on a temporary fallback.
+    office::pointer_plane pointer_plane;  ///< Per-output cursor visibility history.
+    office::frame_filter desktop_frames;  ///< Compare raw desktop pixels before any pointer processing.
+
     texture2d_t old_surface_delayed_destruction;  ///< Old surface delayed destruction.
     std::chrono::steady_clock::time_point old_surface_timestamp;  ///< Old surface timestamp.
     std::variant<std::monostate, texture2d_t, std::shared_ptr<platf::img_t>> last_frame_variant;  ///< Last frame variant.
@@ -760,6 +771,7 @@ namespace platf::dxgi {
    * Display duplicator that uses the Windows.Graphics.Capture API.
    */
   class wgc_capture_t {
+    std::unique_ptr<office::user_capture> worker;  ///< Service-only interactive capture bridge.
     winrt::Windows::Graphics::DirectX::Direct3D11::IDirect3DDevice uwp_device {nullptr};
     winrt::Windows::Graphics::Capture::GraphicsCaptureItem item {nullptr};
     winrt::Windows::Graphics::Capture::Direct3D11CaptureFramePool frame_pool {nullptr};
@@ -774,6 +786,9 @@ namespace platf::dxgi {
   public:
     wgc_capture_t();
     ~wgc_capture_t();
+
+    /** @brief Start an in-process WGC session on the requested adapter and monitor. */
+    int start(ID3D11Device *device, HMONITOR monitor, DXGI_FORMAT format, bool exclude_pointer);
 
     /**
      * @brief Initialize D3D cursor rendering resources for GPU capture.

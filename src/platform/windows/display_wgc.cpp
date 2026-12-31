@@ -8,6 +8,7 @@
 // local includes
 #include "display.h"
 #include "misc.h"
+#include "office_capture.h"
 #include "src/logging.h"
 
 // Gross hack to work around MINGW-packages#22160
@@ -101,6 +102,24 @@ namespace platf::dxgi {
    * @return 0 on success, -1 on failure.
    */
   int wgc_capture_t::init(display_base_t *display, const ::video::config_t &config) {
+    DXGI_OUTPUT_DESC output_desc {};
+    if (FAILED(display->output->GetDesc(&output_desc))) {
+      return -1;
+    }
+    display->capture_format = config.dynamicRange ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_B8G8R8A8_UNORM;
+    if (config.office_cursor && is_running_as_system()) {
+      worker = std::make_unique<office::user_capture>();
+      if (!worker->start(display->device.get(), output_desc.Monitor, display->width_before_rotation, display->height_before_rotation, display->capture_format)) {
+        return -1;
+      }
+    } else if (start(display->device.get(), output_desc.Monitor, display->capture_format, !!config.office_cursor)) {
+      return -1;
+    }
+    display->cursor_free.store(!!config.office_cursor);
+    return 0;
+  }
+
+  int wgc_capture_t::start(ID3D11Device *device, HMONITOR monitor, DXGI_FORMAT format, bool exclude_pointer) {
     HRESULT status;
     dxgi::dxgi_t dxgi;
     winrt::com_ptr<::IInspectable> d3d_comhandle;
@@ -109,7 +128,7 @@ namespace platf::dxgi {
         BOOST_LOG(error) << "Screen capture is not supported on this device for this release of Windows!"sv;
         return -1;
       }
-      if (FAILED(status = display->device->QueryInterface(IID_IDXGIDevice, (void **) &dxgi))) {
+      if (FAILED(status = device->QueryInterface(IID_IDXGIDevice, (void **) &dxgi))) {
         BOOST_LOG(error) << "Failed to query DXGI interface from device [0x"sv << util::hex(status).to_string_view() << ']';
         return -1;
       }
@@ -122,24 +141,16 @@ namespace platf::dxgi {
       return -1;
     }
 
-    DXGI_OUTPUT_DESC output_desc;
     uwp_device = d3d_comhandle.as<winrt::IDirect3DDevice>();
-    display->output->GetDesc(&output_desc);
 
     auto monitor_factory = winrt::get_activation_factory<winrt::GraphicsCaptureItem, IGraphicsCaptureItemInterop>();
-    if (monitor_factory == nullptr || FAILED(status = monitor_factory->CreateForMonitor(output_desc.Monitor, winrt::guid_of<winrt::IGraphicsCaptureItem>(), winrt::put_abi(item)))) {
+    if (monitor_factory == nullptr || FAILED(status = monitor_factory->CreateForMonitor(monitor, winrt::guid_of<winrt::IGraphicsCaptureItem>(), winrt::put_abi(item)))) {
       BOOST_LOG(error) << "Screen capture is not supported on this device for this release of Windows: failed to acquire display: [0x"sv << util::hex(status).to_string_view() << ']';
       return -1;
     }
 
-    if (config.dynamicRange) {
-      display->capture_format = DXGI_FORMAT_R16G16B16A16_FLOAT;
-    } else {
-      display->capture_format = DXGI_FORMAT_B8G8R8A8_UNORM;
-    }
-
     try {
-      frame_pool = winrt::Direct3D11CaptureFramePool::CreateFreeThreaded(uwp_device, static_cast<winrt::Windows::Graphics::DirectX::DirectXPixelFormat>(display->capture_format), 2, item.Size());
+      frame_pool = winrt::Direct3D11CaptureFramePool::CreateFreeThreaded(uwp_device, static_cast<winrt::Windows::Graphics::DirectX::DirectXPixelFormat>(format), 2, item.Size());
       capture_session = frame_pool.CreateCaptureSession(item);
       frame_pool.FrameArrived({this, &wgc_capture_t::on_frame_arrived});
     } catch (winrt::hresult_error &e) {
@@ -165,12 +176,11 @@ namespace platf::dxgi {
       BOOST_LOG(warning) << "Screen capture may be capped to 60fps on this device for this release of Windows: failed to set MinUpdateInterval: [0x"sv << util::hex(e.code()).to_string_view() << ']';
     }
     try {
-      if (config.office_cursor) {
+      if (exclude_pointer) {
         capture_session.IsCursorCaptureEnabled(false);
         if (capture_session.IsCursorCaptureEnabled()) {
           return -1;
         }
-        display->cursor_free = true;
       }
       capture_session.StartCapture();
     } catch (winrt::hresult_error &e) {
@@ -210,6 +220,14 @@ namespace platf::dxgi {
    * If not available, the capture thread blocks until one is, or the wait times out.
    */
   capture_e wgc_capture_t::next_frame(std::chrono::milliseconds timeout, ID3D11Texture2D **out, uint64_t &out_time) {
+    if (worker) {
+      const auto status = worker->acquire(timeout, out);
+      if (status == S_OK) {
+        out_time = qpc_counter();
+        return capture_e::ok;
+      }
+      return status == S_FALSE ? capture_e::timeout : capture_e::reinit;
+    }
     // this CONSUMER runs in the capture thread
     release_frame();
 
@@ -241,6 +259,9 @@ namespace platf::dxgi {
   }
 
   capture_e wgc_capture_t::release_frame() {
+    if (worker) {
+      return SUCCEEDED(worker->release()) ? capture_e::ok : capture_e::reinit;
+    }
     if (consumed_frame != nullptr) {
       consumed_frame.Close();
       consumed_frame = nullptr;

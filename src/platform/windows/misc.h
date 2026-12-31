@@ -15,6 +15,11 @@
 #include <winnt.h>
 
 namespace platf {
+  /** @brief Whether Sunshine runs as LocalSystem rather than the interactive user. */
+  bool is_running_as_system();
+  /** @brief Obtain the signed-in console user's primary token. Caller owns the handle. */
+  HANDLE retrieve_users_token(bool elevated);
+
   /**
    * @brief Write status details to the log.
    *

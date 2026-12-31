@@ -5,6 +5,7 @@
 #pragma once
 
 #define SL_OFFICE_ATTRIBUTE "x-sidelantern-office"  ///< SDP opt-in name.
+#define SL_OFFICE_FEC_ATTRIBUTE "x-sidelantern-office-fec"  ///< Opt into one parity packet for small healthy-link updates.
 #define SL_OFFICE_VERSION "1"  ///< Client supports cursor-free video and native system shapes.
 #define SL_OFFICE_PACKET 0x5510  ///< Reliable control message carrying a single shape byte.
 

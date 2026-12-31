@@ -24,6 +24,8 @@ extern "C" {
 // local includes
 #include "display.h"
 #include "misc.h"
+#include "office_capture.h"
+#include "office_cursor.h"
 #include "src/config.h"
 #include "src/logging.h"
 #include "src/nvenc/nvenc_config.h"
@@ -1364,6 +1366,12 @@ namespace platf::dxgi {
   }
 
   capture_e display_ddup_vram_t::snapshot(const pull_free_image_cb_t &pull_free_image_cb, std::shared_ptr<platf::img_t> &img_out, std::chrono::milliseconds timeout, bool cursor_visible) {
+    if (retry_office_wgc && std::chrono::steady_clock::now() >= next_desktop_check) {
+      next_desktop_check = std::chrono::steady_clock::now() + 200ms;
+      if (office::default_desktop()) {
+        return capture_e::reinit;
+      }
+    }
     HRESULT status;
     DXGI_OUTDUPL_FRAME_INFO frame_info;
 
@@ -1379,6 +1387,16 @@ namespace platf::dxgi {
     const bool frame_update_flag = frame_info.LastPresentTime.QuadPart != 0;
     const bool update_flag = mouse_update_flag || frame_update_flag;
 
+    if (office_capture) {
+      const bool separate = pointer_plane.update(frame_info.LastMouseUpdateTime.QuadPart != 0, frame_info.PointerPosition.Visible != FALSE, office::cursor_showing, std::chrono::steady_clock::now());
+      if (cursor_free.exchange(separate) != separate) {
+        BOOST_LOG(debug) << "Office DXGI separate pointer: " << separate;
+      }
+      if (!frame_update_flag) {
+        return capture_e::timeout;
+      }
+    }
+
     if (!update_flag) {
       return capture_e::timeout;
     }
@@ -1389,7 +1407,7 @@ namespace platf::dxgi {
       frame_timestamp = std::chrono::steady_clock::now() - qpc_time_difference(qpc_counter(), qpc_displayed);
     }
 
-    if (frame_info.PointerShapeBufferSize > 0) {
+    if (!office_capture && frame_info.PointerShapeBufferSize > 0) {
       DXGI_OUTDUPL_POINTER_SHAPE_INFO shape_info {};
 
       util::buffer_t<std::uint8_t> img_data {frame_info.PointerShapeBufferSize};
@@ -1410,13 +1428,13 @@ namespace platf::dxgi {
       }
     }
 
-    if (frame_info.LastMouseUpdateTime.QuadPart) {
+    if (!office_capture && frame_info.LastMouseUpdateTime.QuadPart) {
       cursor_alpha.set_pos(frame_info.PointerPosition.Position.x, frame_info.PointerPosition.Position.y, width, height, display_rotation, frame_info.PointerPosition.Visible);
 
       cursor_xor.set_pos(frame_info.PointerPosition.Position.x, frame_info.PointerPosition.Position.y, width, height, display_rotation, frame_info.PointerPosition.Visible);
     }
 
-    const bool blend_mouse_cursor_flag = (cursor_alpha.visible || cursor_xor.visible) && cursor_visible;
+    const bool blend_mouse_cursor_flag = !office_capture && (cursor_alpha.visible || cursor_xor.visible) && cursor_visible;
 
     texture2d_t src {};
     if (frame_update_flag) {
@@ -1448,6 +1466,9 @@ namespace platf::dxgi {
       if (capture_format != desc.Format) {
         BOOST_LOG(info) << "Capture format changed ["sv << dxgi_format_to_string(capture_format) << " -> "sv << dxgi_format_to_string(desc.Format) << ']';
         return capture_e::reinit;
+      }
+      if (office_capture && desktop_frames.duplicate(device_ctx.get(), src.get())) {
+        return capture_e::timeout;
       }
     }
 
@@ -1766,6 +1787,7 @@ namespace platf::dxgi {
 
     if (img_out) {
       img_out->frame_timestamp = frame_timestamp;
+      img_out->changed_tiles = office_capture ? desktop_frames.changed_tiles() : 0;
     }
 
     return capture_e::ok;
@@ -1778,6 +1800,12 @@ namespace platf::dxgi {
   int display_ddup_vram_t::init(const ::video::config_t &config, const std::string &display_name) {
     if (display_base_t::init(config, display_name) || dup.init(this, config)) {
       return -1;
+    }
+
+    office_capture = !!config.office_cursor;
+    if (office_capture) {
+      BOOST_LOG(info) << "Office mode: DXGI capture with separate pointer detection"sv;
+      return 0;
     }
 
     D3D11_SAMPLER_DESC sampler_desc {};
@@ -1911,6 +1939,7 @@ namespace platf::dxgi {
     img_out = img;
     if (img_out) {
       img_out->frame_timestamp = frame_timestamp;
+      img_out->changed_tiles = desktop_frames.changed_tiles();
     }
 
     return capture_e::ok;

@@ -7,9 +7,20 @@
 #include "../../office_wire.h"
 
 #include <array>
+#include <optional>
 #include <windows.h>
 
 namespace office {
+  /** @brief An inaccessible desktop supplies no evidence of a cursor embedded in the video. */
+  inline std::optional<bool> cursor_showing() {
+    CURSORINFO info {};
+    info.cbSize = sizeof(info);
+    if (!GetCursorInfo(&info)) {
+      return std::nullopt;
+    }
+    return (info.flags & CURSOR_SHOWING) != 0;
+  }
+
   /** @brief Look up shared system handles. Custom application cursors use a regular arrow. */
   inline sl_cursor_shape system_shape(HCURSOR cursor) {
     static const std::array<HCURSOR, SL_SHAPE_COUNT - SL_ARROW> cursors {

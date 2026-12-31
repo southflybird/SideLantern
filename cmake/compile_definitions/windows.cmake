@@ -85,6 +85,8 @@ set(PLATFORM_TARGET_FILES
         "${CMAKE_SOURCE_DIR}/src/platform/windows/display_ram.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/display_wgc.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/office_frames.cpp"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/office_capture.cpp"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/office_worker.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/audio.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/virtual_mic_helpers.h"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/virtual_mic_host.h"

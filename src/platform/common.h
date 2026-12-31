@@ -546,6 +546,7 @@ namespace platf {
     std::int32_t height {};  ///< Image height in pixels.
     std::int32_t pixel_pitch {};  ///< Bytes per pixel in the image buffer.
     std::int32_t row_pitch {};  ///< Bytes between consecutive image rows.
+    std::uint32_t changed_tiles = 0;  ///< Changed 16x16 RGB tiles. Zero means unmeasured, so never delay the frame.
 
     std::optional<std::chrono::steady_clock::time_point> frame_timestamp;  ///< Capture timestamp associated with the frame.
 
@@ -737,7 +738,7 @@ namespace platf {
    */
   class display_t {
   public:
-    bool cursor_free = false;  ///< Backend excluded the pointer before the first captured frame.
+    std::atomic_bool cursor_free {false};  ///< Capture thread confirms a separate pointer for all encoders.
 
     /**
      * @brief Callback for when a new image is ready.

@@ -47,6 +47,7 @@ using D3DKMT_GPU_PREFERENCE_QUERY_STATE = _D3DKMT_GPU_PREFERENCE_QUERY_STATE;  /
 
 #include "display.h"
 #include "misc.h"
+#include "office_capture.h"
 #include "src/config.h"
 #include "src/display_device.h"
 #include "src/logging.h"
@@ -1041,21 +1042,24 @@ namespace platf {
    * @param hwdevice_type enables possible use of hardware encoder
    */
   std::shared_ptr<display_t> display(mem_type_e hwdevice_type, const std::string &display_name, const video::config_t &config) {
-    // A virtual display may already have the software cursor baked into DXGI duplication.
-    // WGC can exclude it before the very first frame, even on a headless output.
-    if (config.office_cursor && hwdevice_type == mem_type_e::dxgi) {
+    // The service delegates WGC to the interactive session. Keep DDUP available
+    // when the user desktop is inaccessible, including UAC transitions.
+    const bool office_gpu = config.office_cursor && hwdevice_type == mem_type_e::dxgi;
+    const bool office_wgc = office_gpu && (config::video.capture != "ddx" || is_running_as_system());
+    if (office_wgc && office::default_desktop()) {
       auto disp = std::make_shared<dxgi::display_wgc_vram_t>();
       if (!disp->init(config, display_name)) {
         BOOST_LOG(info) << "Office mode: cursor-free WGC capture"sv;
         return disp;
       }
-      BOOST_LOG(warning) << "Office capture unavailable, retaining the video pointer"sv;
+      BOOST_LOG(warning) << "Office WGC unavailable, checking DXGI pointer support"sv;
     }
-    if (config::video.capture == "ddx" || config::video.capture.empty()) {
+    if (config::video.capture == "ddx" || config::video.capture.empty() || office_gpu) {
       if (hwdevice_type == mem_type_e::dxgi) {
         auto disp = std::make_shared<dxgi::display_ddup_vram_t>();
 
         if (!disp->init(config, display_name)) {
+          disp->retry_office_wgc = office_wgc && !office::default_desktop();
           return disp;
         }
       } else if (hwdevice_type == mem_type_e::system) {
@@ -1067,7 +1071,7 @@ namespace platf {
       }
     }
 
-    if (config::video.capture == "wgc" || config::video.capture.empty()) {
+    if (!office_gpu && (config::video.capture == "wgc" || config::video.capture.empty())) {
       if (hwdevice_type == mem_type_e::dxgi) {
         auto disp = std::make_shared<dxgi::display_wgc_vram_t>();
 

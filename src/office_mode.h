@@ -14,13 +14,23 @@
 #include <string_view>
 
 namespace office {
-  /** @brief Presence requests office capture. Only an initialized cursor-free backend sets it true. */
-  using request_t = std::shared_ptr<std::atomic_bool>;
+  /** @brief Shared by one connection's capture, control and encoder workers. */
+  struct session_state {
+    std::atomic_bool local {false};  ///< The output has confirmed an independent pointer.
+    std::atomic<std::int64_t> input_until {0};  ///< End of interactive priority in steady-clock milliseconds.
+    unsigned buttons = 0;  ///< Held mouse buttons, used only by the input handler.
+    bool small_fec = false;  ///< Peer accepts a lower minimum for small deltas, fixed before worker startup.
+  };
+
+  /** @brief A missing request preserves the existing Moonlight stream. */
+  using request_t = std::shared_ptr<session_state>;
 
   /** @brief Negotiate the exact version over the existing protected control transport. */
-  inline request_t negotiate(std::string_view version, int control_protocol) {
+  inline request_t negotiate(std::string_view version, int control_protocol, std::string_view fec = {}) {
     if (version == SL_OFFICE_VERSION && control_protocol == 13) {
-      return std::make_shared<std::atomic_bool>(false);
+      auto state = std::make_shared<session_state>();
+      state->small_fec = fec == "1";
+      return state;
     }
     return {};
   }
@@ -29,7 +39,7 @@ namespace office {
   inline double minimum_fps(double configured, int fps, bool requested, bool manual) {
     const double normal = configured > 0 ? configured : fps / 2;
     if (requested) {
-      return std::clamp(configured > 0 ? configured : 5.0, 1.0, static_cast<double>((std::min) (5, (std::max) (1, fps))));
+      return std::clamp(configured > 0 ? configured : 2.0, 1.0, static_cast<double>((std::min) (2, (std::max) (1, fps))));
     }
     return manual ? std::clamp(normal, 1.0, static_cast<double>(fps)) : normal;
   }

@@ -135,6 +135,8 @@ ctest --test-dir cmake-build-ucrt64/cmake-build-player --output-on-failure
 ```
 
 - `player/cmake/office.cmake` 仅在构建目录为固定版本的 Moonlight 生成协商和接收代码。升级子模块时需核对两个插入点及控制消息结构，保持子模块本身干净。
-- 主机在 `cmake-build-ucrt64/tests` 下执行 `SL_TEST_OFFICE_CAPTURE=1 ./test_sunshine.exe --gtest_filter=OfficeMode.*:ClientAuthorizationTest.*` 可对现有桌面进行不落盘的采集验证。用户正在远程工作时，注意原有 `MouseInputs/MouseHIDTest.*` 会真实移动鼠标。
-- 核对新版运行状态时，主机日志应出现 `Office mode: cursor-free WGC capture`，播放器日志应出现 `office cursor=local`。主机无法排除指针时使用视频内指针，避免双光标。标准形状在客户端本地切换，自定义光标暂以箭头显示。鼠标移动不依赖视频往返，点击结果、光标形状变化仍受网络延迟影响。
-- 查看上传速率须区分保底和实际帧率。完全相同的画面可跳过，文字光标闪烁、悬停效果、动画等真实像素变化仍会触发编码。300 KB/s 是典型办公负载的测试目标，未做限速。
+- 主机在 `cmake-build-ucrt64/tests` 下执行 `SL_TEST_OFFICE_WORKER=1 SL_TEST_OFFICE_CAPTURE=1 SL_TEST_OFFICE_DXGI=1 ./test_sunshine.exe --gtest_filter=OfficeMode.*:ClientAuthorizationTest.*` 可对现有桌面进行不落盘的采集验证。用户正在远程工作时，注意原有 `MouseInputs/MouseHIDTest.*` 会真实移动鼠标。
+- 本机 LocalSystem 直接调用 WGC 曾报 `0x80070424`。办公串流时应看到两个 `sunshine.exe`，主进程负责串流和编码，交互用户进程 `--office-wgc-worker` 负责无指针 WGC 和共享 GPU 纹理，随采集会话退出。只需部署同一份主机程序。主机日志应依次出现 `Office WGC user worker ready` 和 `Office mode: cursor-free WGC capture`。确认最新一轮播放器日志有 `office cursor=local`，仅看到主机的最低帧率日志不能证明已开启本地指针。主机无法排除指针时使用视频内指针，避免双光标。标准形状在客户端本地切换，自定义光标暂以箭头显示。鼠标移动不依赖视频往返，点击结果、光标形状变化仍受网络延迟影响。
+- 查看上传速率须区分保底和实际帧率。完全相同的画面可跳过。变化块占比不超过 2% 时合并更新，至多 16 块按 200 ms、其余按 83 ms 调度，保留最后一帧。打字、滚轮、按键拖动后 180 ms 内优先交互。300 KB/s 是典型办公负载的测试目标，未做限速。
+- 双端协商小帧纠错后，10 秒无损且 RTT 样本新鲜、正常时，普通预测帧最多 6 个数据包且原百分比只需 1 个校验包，才允许将最低校验包数由 2 调到 1。关键帧、恢复帧、丢包或收到客户端逐帧纠错反馈时保留原策略。其余会话不降低纠错下限。
+- 正常桌面 WGC 确认禁用视频指针并收到首帧后保持本地模式。安全桌面临时改走 DXGI，返回普通桌面后重新初始化 WGC。仅在 DXGI 兼容路径上，独立指针确认后，应用主动隐藏时保留本地模式，独立指针消失且系统持续报告可见至少 100 ms 后才允许切回视频鼠标。更换显示输出时重新确认。
