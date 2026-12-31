@@ -196,6 +196,7 @@ if(APPLE)
 elseif(WIN32)
     target_sources(sidelantern_player_core PRIVATE
         src/windows_d3d11_presenter.cpp
+        src/windows_sdr_video.cpp
     )
 endif()
 
@@ -261,6 +262,7 @@ elseif(WIN32)
         winmm
         bcrypt
         d3d11
+        d3dcompiler
         dxgi
         mfplat
         ole32

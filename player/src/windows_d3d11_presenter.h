@@ -315,6 +315,9 @@ namespace sidelantern::player {
      */
     bool is_ready() const;
 
+    /** @brief Query HEVC Main10 decode at the requested dimensions on the actual SDL device. */
+    bool supports_hevc_main10(int width, int height) const;
+
     /**
      * @brief Return a newly `av_buffer_ref()`'d handle to the shared FFmpeg D3D11VA device context.
      *

@@ -594,7 +594,7 @@ namespace sidelantern::player {
     const bool frame_is_10bit = (ready->format == AV_PIX_FMT_P010LE);
 
     FrameColorMatrix color_matrix = FrameColorMatrix::Unspecified;
-    switch (ready->colorspace) {
+    switch (src_frame->colorspace) {
       case AVCOL_SPC_BT2020_NCL:
       case AVCOL_SPC_BT2020_CL:
         color_matrix = FrameColorMatrix::BT2020;
@@ -609,8 +609,8 @@ namespace sidelantern::player {
       default:
         break;
     }
-    const bool full_range = (ready->color_range == AVCOL_RANGE_JPEG);
-    const bool is_pq_hdr = (ready->color_trc == AVCOL_TRC_SMPTE2084);
+    const bool full_range = (src_frame->color_range == AVCOL_RANGE_JPEG);
+    const bool is_pq_hdr = (src_frame->color_trc == AVCOL_TRC_SMPTE2084);
 
     std::function<void()> callback;
     {
@@ -1078,6 +1078,9 @@ namespace sidelantern::player {
             return DR_NEED_IDR;
           }
           has_decoded_hw_frame_ = true;
+          sw_frame_->colorspace = frame_->colorspace;
+          sw_frame_->color_range = frame_->color_range;
+          sw_frame_->color_trc = frame_->color_trc;
           software_frame = sw_frame_;
         }
       } else if (hw_active_.load(std::memory_order_acquire) && !has_decoded_hw_frame_) {

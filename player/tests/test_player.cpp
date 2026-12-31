@@ -51,6 +51,8 @@
 #if defined(_WIN32)
 /** @brief Exercise the Windows office player without an active stream. */
 bool test_office_cursor();
+/** @brief Exercise a synthetic HEVC frame alone, without any input, audio, or connection tests. */
+bool test_office_sdr_readback(const char *path);
 #endif
 
 namespace {
@@ -2882,11 +2884,18 @@ namespace {
 }  // namespace
 
 /**
- * @brief Run all sidelantern-player C++ unit tests.
+ * @brief Run all player tests or the isolated Windows GPU readback.
+ * @param argc Argument count.
+ * @param argv Optional --office-sdr-readback and synthetic HEVC file.
  *
  * @return `0` if every test passes, `1` otherwise.
  */
-int main() {
+int main([[maybe_unused]] int argc, [[maybe_unused]] char **argv) {
+#if defined(_WIN32)
+  if (argc == 3 && std::strcmp(argv[1], "--office-sdr-readback") == 0) {
+    return test_office_sdr_readback(argv[2]) ? 0 : 1;
+  }
+#endif
   test_decode_hex_key_16();
   test_parse_ipc_commands();
   test_event_serialization();

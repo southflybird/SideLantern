@@ -1711,6 +1711,9 @@ namespace rtsp_stream {
 
     if (video::active_hevc_mode != 1) {
       ss << "sprop-parameter-sets=AAAAAU"sv << std::endl;
+#ifdef _WIN32
+      ss << SL_OFFICE_SDR_OFFER << std::endl;
+#endif
     }
 
     if (video::active_av1_mode != 1) {
@@ -2051,8 +2054,11 @@ namespace rtsp_stream {
     config.monitor.required_display_id = session.required_display_id;
 #ifdef _WIN32
     if (const auto it = args.find(SL_OFFICE_ATTRIBUTE); it != args.end()) {
-      const auto fec = args.find(SL_OFFICE_FEC_ATTRIBUTE);
-      config.monitor.office_cursor = office::negotiate(it->second, config.controlProtocolType, fec == args.end() ? std::string_view {} : std::string_view {fec->second});
+      const auto attribute = [&](std::string_view key) -> std::string_view {
+        const auto value = args.find(key);
+        return value == args.end() ? std::string_view {} : value->second;
+      };
+      config.monitor.office_cursor = office::negotiate(it->second, config.controlProtocolType, attribute(SL_OFFICE_FEC_ATTRIBUTE), attribute(SL_OFFICE_SDR_ATTRIBUTE));
     }
 #endif
     attach_manual_video_settings(

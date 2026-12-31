@@ -6,12 +6,16 @@
 
 #include "../../src/office_wire.h"
 
+#include <Limelight.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-  /** @brief Start with no acknowledgement before connecting or after stopping Moonlight. */
-  void sl_office_reset(int enabled);
+  /** @brief Reset the cursor and record the local SDR hardware limit before starting Moonlight. */
+  void sl_office_reset(int enabled, int sdr, int main10);
+  /** @brief Upgrade only mutually opted-in SDR HEVC sessions after Moonlight chooses the codec. */
+  void sl_office_select_sdr(const char *offer, int server_codecs, PSTREAM_CONFIGURATION config, int *format);
   /** @brief Return whether to request office mode in this connection's SDP. */
   int sl_office_requested(void);
   /** @brief Accept only one valid shape byte for an opted-in session. */

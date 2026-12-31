@@ -6,6 +6,8 @@
 
 #define SL_OFFICE_ATTRIBUTE "x-sidelantern-office"  ///< SDP opt-in name.
 #define SL_OFFICE_FEC_ATTRIBUTE "x-sidelantern-office-fec"  ///< Opt into one parity packet for small healthy-link updates.
+#define SL_OFFICE_SDR_ATTRIBUTE "x-sidelantern-office-sdr"  ///< Full-range Rec. 709 HEVC, independent of HDR.
+#define SL_OFFICE_SDR_OFFER "a=" SL_OFFICE_SDR_ATTRIBUTE ":1"  ///< Exact SDP capability line advertised by a compatible host.
 #define SL_OFFICE_VERSION "1"  ///< Client supports cursor-free video and native system shapes.
 #define SL_OFFICE_PACKET 0x5510  ///< Reliable control message carrying a single shape byte.
 

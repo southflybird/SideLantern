@@ -28,6 +28,8 @@
 
   // local includes
   #include "src/config.h"
+  #include "src/nvenc/nvenc_config.h"
+  #include "src/nvenc/nvenc_dynamic_factory.h"
   #include "src/platform/windows/office_capture.h"
   #include "src/platform/windows/office_cursor.h"
   #include "src/platform/windows/office_frames.h"
@@ -256,6 +258,117 @@ TEST(OfficeMode, KeepsLocalPlaneWhileHiddenAndDebouncesConflictingEvidence) {
   EXPECT_TRUE(plane.update(true, true, query, t + 24s));
 }
 
+TEST(OfficeMode, FullRangeHevcKeepsSdrAtBothDepthsEvenOnAnHdrOutput) {
+  video::config_t client {};
+  client.videoFormat = 1;
+  client.encoderCscMode = 3;
+  EXPECT_FALSE(client.office_sdr());
+  for (const auto version : {"", "10", "0"}) {
+    client.office_cursor = office::negotiate("1", 13, "1", version);
+    EXPECT_FALSE(client.office_sdr());
+  }
+  client.office_cursor = office::negotiate("1", 13, "1", "1");
+  ASSERT_TRUE(client.office_sdr());
+  for (int depth : {0, 1}) {
+    client.dynamicRange = depth;
+    for (bool hdr : {false, true}) {
+      const auto color = video::colorspace_from_client_config(client, hdr);
+      EXPECT_EQ(color.colorspace, video::colorspace_e::rec709);
+      EXPECT_TRUE(color.full_range);
+      EXPECT_FALSE(video::colorspace_is_hdr(color));
+      EXPECT_EQ(color.bit_depth, depth ? 10U : 8U);
+    }
+  }
+  client.videoFormat = 0;
+  EXPECT_FALSE(client.office_sdr());
+  client.videoFormat = 1;
+  client.chromaSamplingType = 1;
+  EXPECT_FALSE(client.office_sdr());
+  client.chromaSamplingType = 0;
+  client.encoderCscMode = 4;
+  EXPECT_FALSE(client.office_sdr());
+  EXPECT_TRUE(video::colorspace_is_hdr(video::colorspace_from_client_config(client, true)));
+}
+
+TEST(OfficeMode, TextQualityKeepsExplicitEncoderChoices) {
+  nvenc::nvenc_config settings {};
+  const auto automatic = nvenc::resolve_effective_nvenc_config(settings, {}, 20000, true);
+  EXPECT_EQ(automatic.quality_preset, 5);
+  EXPECT_EQ(automatic.two_pass, nvenc::nvenc_two_pass::full_resolution);
+  EXPECT_TRUE(automatic.adaptive_quantization);
+  EXPECT_EQ(automatic.vbv_percentage_increase, 30);
+  settings.quality_preset_explicit = true;
+  settings.quality_preset = 4;
+  settings.adaptive_quantization_explicit = true;
+  const auto custom = nvenc::resolve_effective_nvenc_config(settings, {}, 20000, true);
+  EXPECT_EQ(custom.quality_preset, 4);
+  EXPECT_FALSE(custom.adaptive_quantization);
+  EXPECT_EQ(custom.two_pass, nvenc::nvenc_two_pass::full_resolution);
+  settings.encoding_quality_preset = nvenc::nvenc_quality_profile::low_latency;
+  EXPECT_EQ(nvenc::resolve_effective_nvenc_config(settings, {}, 20000, true).two_pass, nvenc::nvenc_two_pass::quarter_resolution);
+}
+
+/** @brief Export one synthetic SDR IDR for the companion player's optional GPU readback test. */
+TEST(OfficeMode, EncodesFullRangeMain10BarsWithNativeNvenc) {
+  const auto path = std::getenv("SL_TEST_OFFICE_SDR_FRAME");
+  if (!path) {
+    GTEST_SKIP() << "Set SL_TEST_OFFICE_SDR_FRAME to an unused test output path";
+  }
+  using Microsoft::WRL::ComPtr;
+  ComPtr<ID3D11Device> device;
+  ComPtr<ID3D11DeviceContext> context;
+  ASSERT_EQ(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, &context), S_OK);
+  auto factory = nvenc::nvenc_dynamic_factory::get();
+  ASSERT_TRUE(factory);
+  auto encoder = factory->create_nvenc_d3d11_native(device.Get());
+  ASSERT_TRUE(encoder);
+  video::config_t client {};
+  client.width = 3840;
+  client.height = 2160;
+  client.framerate = 60;
+  client.bitrate = 20000;
+  client.slicesPerFrame = 1;
+  client.videoFormat = 1;
+  client.encoderCscMode = 3;
+  client.dynamicRange = 1;
+  client.office_cursor = office::negotiate("1", 13, "1", "1");
+  const auto color = video::colorspace_from_client_config(client, false);
+  ASSERT_TRUE(encoder->create_encoder({}, client, color, platf::pix_fmt_e::p010));
+  auto texture = encoder->get_input_texture();
+  ASSERT_NE(texture, nullptr);
+  D3D11_TEXTURE2D_DESC desc {};
+  texture->GetDesc(&desc);
+  ASSERT_EQ(desc.Format, DXGI_FORMAT_P010);
+  ASSERT_EQ(desc.Width, 3840u);
+  ASSERT_EQ(desc.Height, 2160u);
+  // P010 stores the ten most significant bits. Use black, near-black, gray, white and Rec.709 red.
+  constexpr std::array<unsigned, 5> luma {0, 64, 512, 1023, 217};
+  std::vector<std::uint16_t> bars(desc.Width * desc.Height * 3 / 2, 512u << 6);
+  for (unsigned y = 0; y < desc.Height; ++y) {
+    for (unsigned x = 0; x < desc.Width; ++x) {
+      bars[y * desc.Width + x] = static_cast<std::uint16_t>(luma[x / 768] << 6);
+    }
+  }
+  for (unsigned y = desc.Height; y < desc.Height * 3 / 2; ++y) {
+    for (unsigned x = 3072; x < desc.Width; x += 2) {
+      bars[y * desc.Width + x] = 395u << 6;
+      bars[y * desc.Width + x + 1] = 1023u << 6;
+    }
+  }
+  context->UpdateSubresource(texture, 0, nullptr, bars.data(), desc.Width * 2, 0);
+  const auto frame = encoder->encode_frame(1, true);
+  ASSERT_TRUE(frame.idr);
+  ASSERT_FALSE(frame.data.empty());
+  const auto file = CreateFileA(path, GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+  ASSERT_NE(file, INVALID_HANDLE_VALUE);
+  auto close = util::fail_guard([&] {
+    CloseHandle(file);
+  });
+  DWORD written = 0;
+  ASSERT_TRUE(WriteFile(file, frame.data.data(), static_cast<DWORD>(frame.data.size()), &written, nullptr));
+  EXPECT_EQ(written, frame.data.size());
+}
+
 TEST(OfficeMode, MapsWindowsSharedHandlesWithoutMovingThePointer) {
   EXPECT_EQ(office::system_shape(nullptr), SL_ARROW);
   EXPECT_EQ(office::system_shape(LoadCursor(nullptr, IDC_IBEAM)), SL_TEXT);
@@ -389,7 +502,8 @@ TEST(OfficeMode, InteractiveWorkerTransfersDesktopFramesAndExits) {
     });
     {
       office::user_capture bridge;
-      ASSERT_TRUE(bridge.start(device.Get(), monitor.Monitor, width, height, DXGI_FORMAT_B8G8R8A8_UNORM));
+      const auto format = simulate_exit ? DXGI_FORMAT_B8G8R8A8_UNORM : DXGI_FORMAT_R16G16B16A16_FLOAT;
+      ASSERT_TRUE(bridge.start(device.Get(), monitor.Monitor, width, height, format));
       ASSERT_NE(bridge.pid(), 0u);
       ASSERT_NE(bridge.pid(), GetCurrentProcessId());
       process = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE, FALSE, bridge.pid());
@@ -401,6 +515,7 @@ TEST(OfficeMode, InteractiveWorkerTransfersDesktopFramesAndExits) {
       texture->GetDesc(&desc);
       EXPECT_EQ(desc.Width, width);
       EXPECT_EQ(desc.Height, height);
+      EXPECT_EQ(desc.Format, format);
       EXPECT_NE(desc.MiscFlags & D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX, 0u);
       EXPECT_FALSE(pixels.duplicate(context.Get(), texture.Get()));
       EXPECT_TRUE(pixels.duplicate(context.Get(), texture.Get()));

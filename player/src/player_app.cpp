@@ -436,6 +436,15 @@ namespace sidelantern::player {
     };
 
     const char *renderer_colorspace_label = "sdr";
+#if defined(_WIN32)
+    const bool office_sdr = cmd.mouse_mode == "absolute" && !cmd.hdr;
+    const bool try_main10 = office_sdr && (cmd.server_codec_mode_support & SCM_HEVC_MAIN10) &&
+                            (select_supported_video_formats(cmd.codec, cmd.server_codec_mode_support) & VIDEO_FORMAT_H265);
+    if (try_main10) {
+      renderer_ = create_renderer(SDL_COLORSPACE_SRGB_LINEAR);
+      renderer_colorspace_label = "srgb-linear-sdr";
+    }
+#endif
     if (cmd.hdr) {
       renderer_ = create_renderer(SDL_COLORSPACE_HDR10);
       if (renderer_ != nullptr) {
@@ -576,7 +585,11 @@ namespace sidelantern::player {
     stats_overlay_cache_.reset();
     absolute_mouse_mode_ = (cmd.mouse_mode == "absolute");
 #if defined(_WIN32)
-    sl_office_reset(absolute_mouse_mode_);
+    const bool main10 = try_main10 && d3d11_presenter_ && d3d11_presenter_->supports_hevc_main10(cmd.width, cmd.height) && sdr_video_.prepare(renderer_);
+    if (try_main10) {
+      std::fprintf(stderr, "[player] office SDR local HEVC depth=%d (BT.709)\n", main10 ? 10 : 8);
+    }
+    sl_office_reset(absolute_mouse_mode_, office_sdr, main10);
 #endif
     fullscreen_ = cmd.fullscreen;
     mouse_captured_ = false;
@@ -656,7 +669,7 @@ namespace sidelantern::player {
       if (absolute_mouse_mode_) {
         office_cursor_.reset();
       }
-      sl_office_reset(false);
+      sl_office_reset(false, false, false);
 #endif
       SDL_SetWindowKeyboardGrab(window_, false);
     }
@@ -681,6 +694,7 @@ namespace sidelantern::player {
 #if defined(_WIN32)
     video_decoder_.set_d3d11_presenter(nullptr);
     video_decoder_.cleanup();
+    sdr_video_.reset();
     if (d3d11_presenter_) {
       // Destroy cached D3D11 SDL_Textures strictly before shutdown() and SDL_DestroyRenderer().
       d3d11_presenter_->destroy_sdl_textures();
@@ -1725,7 +1739,18 @@ namespace sidelantern::player {
           src_ptr = &src_f;
         }
       }
-      SDL_RenderTexture(renderer_, texture_, src_ptr, &dst_f);
+      auto *video_texture = texture_;
+#if defined(_WIN32)
+      if (texture_format_ == FramePixelFormat::P010 && texture_colorspace_ == SDL_COLORSPACE_BT709_FULL && !active_start_.hdr) {
+        video_texture = sdr_video_.convert(renderer_, texture_);
+        if (!video_texture) {
+          shared_->emitter->emit_error("SDR_RENDER_FAILED", SDL_GetError());
+          running_ = false;
+          return;
+        }
+      }
+#endif
+      SDL_RenderTexture(renderer_, video_texture, src_ptr, &dst_f);
     }
     if (show_stats_overlay_) {
       OverlayMetrics metrics;

@@ -11,6 +11,7 @@
   #include <cstdio>
   #include <cstring>
   #include <sstream>
+  #include <wrl/client.h>
 
 namespace sidelantern::player {
 
@@ -147,6 +148,22 @@ namespace sidelantern::player {
   bool WindowsD3D11Presenter::is_ready() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return device_ != nullptr && device_context_ != nullptr && multithread_ != nullptr && hw_device_ctx_ != nullptr;
+  }
+
+  bool WindowsD3D11Presenter::supports_hevc_main10(int width, int height) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    Microsoft::WRL::ComPtr<ID3D11VideoDevice> video;
+    if (!device_ || width <= 0 || height <= 0 || FAILED(device_->QueryInterface(IID_PPV_ARGS(&video)))) {
+      return false;
+    }
+    const D3D11_VIDEO_DECODER_DESC desc {
+      D3D11_DECODER_PROFILE_HEVC_VLD_MAIN10,
+      static_cast<UINT>(width),
+      static_cast<UINT>(height),
+      DXGI_FORMAT_P010
+    };
+    UINT count = 0;
+    return SUCCEEDED(video->GetVideoDecoderConfigCount(&desc, &count)) && count > 0;
   }
 
   AVBufferRef *WindowsD3D11Presenter::borrow_hw_device_ctx() const {

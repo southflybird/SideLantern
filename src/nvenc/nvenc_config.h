@@ -110,19 +110,24 @@ namespace nvenc {
    * @param cfg Base NVENC configuration loaded from `sunshine.conf`.
    * @param caps Hardware capability summary queried from the NVENC driver.
    * @param effective_bitrate_kbps Effective session target bitrate in kbps after host ceiling clamping.
+   * @param office_sdr Prefer full-resolution analysis and spatial AQ for automatic desktop encoding.
    * @return Effective NVENC configuration with preset defaults applied to non-explicit fields.
    */
   constexpr nvenc_config resolve_effective_nvenc_config(
     const nvenc_config &cfg,
     const nvenc_hardware_caps_t &caps,
-    int effective_bitrate_kbps
+    int effective_bitrate_kbps,
+    bool office_sdr = false
   ) {
     int preset_quality = 1;
     nvenc_two_pass preset_two_pass = nvenc_two_pass::quarter_resolution;
     bool preset_aq = false;
     int preset_vbv = 0;
 
-    switch (cfg.encoding_quality_preset) {
+    const auto profile = office_sdr && cfg.encoding_quality_preset == nvenc_quality_profile::auto_ ?
+                           nvenc_quality_profile::high_quality :
+                           cfg.encoding_quality_preset;
+    switch (profile) {
       case nvenc_quality_profile::low_latency:
         preset_quality = 1;
         preset_two_pass = nvenc_two_pass::quarter_resolution;

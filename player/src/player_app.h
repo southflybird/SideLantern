@@ -18,6 +18,7 @@
 #elif defined(_WIN32)
   #include "office_cursor.h"
   #include "windows_d3d11_presenter.h"
+  #include "windows_sdr_video.h"
 #endif
 
 #include <array>
@@ -343,6 +344,7 @@ namespace sidelantern::player {
     MacosInFlightPixelBufferRing in_flight_pixel_buffers_;  ///< Retains previously presented CVPixelBuffers until GPU completes.
 #elif defined(_WIN32)
     std::shared_ptr<WindowsD3D11Presenter> d3d11_presenter_;  ///< Shared D3D11 device + 3-slot zero-copy GPU texture ring.
+    WindowsSdrVideo sdr_video_;  ///< Linear SDR conversion for negotiated Main10 desktop video.
     bool d3d11_zero_copy_enabled_ = false;  ///< `true` when SDL3 D3D11 zero-copy presentation is active.
     bool logged_zero_copy_active_ = false;  ///< Tracks whether the active zero-copy config was logged.
     FramePixelFormat logged_zero_copy_format_ = FramePixelFormat::None;  ///< Last logged zero-copy pixel format.

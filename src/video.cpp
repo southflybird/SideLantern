@@ -4044,8 +4044,9 @@ namespace video {
                                         (!config.required_display_id.empty() ?
                                            display_device::map_output_name(config.required_display_id) :
                                            display_device::map_output_name(config::video.output_name));
-    // Never share cursor-free textures with a conventional Moonlight session.
-    auto ref = acquire_capture_pool(config.office_cursor ? "office:" + target_output : target_output);
+    // Keep FP16 office capture separate from BGRA8 and conventional Moonlight sessions.
+    const auto prefix = config.office_cursor ? (config.dynamicRange ? "office10:" : "office:") : "";
+    auto ref = acquire_capture_pool(prefix + target_output);
     if (!ref) {
       return;
     }

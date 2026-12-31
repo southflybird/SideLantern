@@ -596,11 +596,12 @@ namespace platf::dxgi {
      * @brief Create D3D11 output textures, views, and shaders for frame conversion.
      *
      * @param frame_texture Frame texture.
+     * @param hdr Use PQ only when the encoder will signal HDR to the receiver.
      * @param width Frame or display width in pixels.
      * @param height Frame or display height in pixels.
      * @return 0 when output resources are initialized; nonzero on D3D failure.
      */
-    int init_output(ID3D11Texture2D *frame_texture, int width, int height) {
+    int init_output(ID3D11Texture2D *frame_texture, int width, int height, bool hdr) {
       // The underlying frame pool owns the texture, so we must reference it for ourselves
       frame_texture->AddRef();
       output_texture.reset(frame_texture);
@@ -624,7 +625,7 @@ namespace platf::dxgi {
 
       const bool downscaling = display->width > width || display->height > height;
 
-      const auto fp16_transfer = select_fp16_transfer(format, display->is_hdr(), config::video.fp16_sdr_gamma_encoded);
+      const auto fp16_transfer = select_fp16_transfer(format, hdr, config::video.fp16_sdr_gamma_encoded);
       if (fp16_transfer == fp16_transfer_e::gamma_encoded) {
         BOOST_LOG(info) << "Treating FP16 SDR capture as gamma-encoded (fp16_sdr_gamma_encoded)"sv;
       }
@@ -1230,7 +1231,7 @@ namespace platf::dxgi {
         frame_texture = (ID3D11Texture2D *) new_frame->data[0];
       }
 
-      return base.init_output(frame_texture, new_frame->width, new_frame->height);
+      return base.init_output(frame_texture, new_frame->width, new_frame->height, ::video::colorspace_is_hdr(colorspace));
     }
 
   private:
@@ -1293,7 +1294,7 @@ namespace platf::dxgi {
       }
 
       base.apply_colorspace(encoder_colorspace);
-      return base.init_output(nvenc_d3d->get_input_texture(), client_config.width, client_config.height) == 0;
+      return base.init_output(nvenc_d3d->get_input_texture(), client_config.width, client_config.height, ::video::colorspace_is_hdr(encoder_colorspace)) == 0;
     }
 
     /**

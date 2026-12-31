@@ -20,16 +20,18 @@ namespace office {
     std::atomic<std::int64_t> input_until {0};  ///< End of interactive priority in steady-clock milliseconds.
     unsigned buttons = 0;  ///< Held mouse buttons, used only by the input handler.
     bool small_fec = false;  ///< Peer accepts a lower minimum for small deltas, fixed before worker startup.
+    bool sdr = false;  ///< Both endpoints agreed to full-range Rec. 709 HEVC without HDR.
   };
 
   /** @brief A missing request preserves the existing Moonlight stream. */
   using request_t = std::shared_ptr<session_state>;
 
   /** @brief Negotiate the exact version over the existing protected control transport. */
-  inline request_t negotiate(std::string_view version, int control_protocol, std::string_view fec = {}) {
+  inline request_t negotiate(std::string_view version, int control_protocol, std::string_view fec = {}, std::string_view sdr = {}) {
     if (version == SL_OFFICE_VERSION && control_protocol == 13) {
       auto state = std::make_shared<session_state>();
       state->small_fec = fec == "1";
+      state->sdr = sdr == "1";
       return state;
     }
     return {};

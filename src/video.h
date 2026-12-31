@@ -255,6 +255,11 @@ namespace video {
     std::shared_ptr<stream::congestion_controller_t> congestion {};  ///< Optional per-session adaptive FEC and ABR controller.
     bool is_wan_or_overlay = false;  ///< True when the session traverses WAN, an encrypted overlay, or an embedded mesh overlay proxy.
     office::request_t office_cursor {};  ///< Per-session cursor-free capture request and acknowledgement.
+
+    /** @brief Match the negotiated 4:2:0 HEVC office profile only for full-range Rec. 709. */
+    bool office_sdr() const {
+      return office_cursor && office_cursor->sdr && videoFormat == 1 && chromaSamplingType == 0 && encoderCscMode == 3;
+    }
   };
 
   /** @brief Check whether the selected encoder can replace a live video stream. @return True if supported. */

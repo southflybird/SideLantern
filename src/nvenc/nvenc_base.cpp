@@ -663,7 +663,7 @@ namespace NVENC_NAMESPACE {
     hw_caps.supports_multi_ref = get_encoder_cap(init_params.encodeGUID, NV_ENC_CAPS_SUPPORT_MULTIPLE_REF_FRAMES) != 0;
 
     const int effective_bitrate_kbps = ::nvenc::clamp_bitrate_kbps(client_config.bitrate, ::config::video.max_bitrate);
-    const auto effective_config = ::nvenc::resolve_effective_nvenc_config(config, hw_caps, effective_bitrate_kbps);
+    const auto effective_config = ::nvenc::resolve_effective_nvenc_config(config, hw_caps, effective_bitrate_kbps, client_config.office_sdr());
 
     init_params.presetGUID = quality_preset_guid_from_number(effective_config.quality_preset);
     init_params.tuningInfo = NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY;
