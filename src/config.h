@@ -310,6 +310,7 @@ namespace config {
     double minimum_fps_target;  ///< Lowest framerate that will be used when streaming. Range 0-1000, 0 = half of client's requested framerate.
     std::string encoding_quality_preset;  ///< High-level host encoding quality preset (`auto`, `low_latency`, `balanced`, `high_quality`).
     atomic_bool_t virtual_display_sync_resolution;  ///< Sync virtual display resolution and refresh rate with stream encoding mode on launch and mid-stream switches.
+    atomic_bool_t keep_headless_vdd;  ///< Keep the sole SideLanternVDD display attached across disconnects on headless hosts to preserve window geometry.
   };
 
   /**

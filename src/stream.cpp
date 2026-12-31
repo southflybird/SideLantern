@@ -39,6 +39,10 @@
 #include "thread_safe.h"
 #include "utility.h"
 
+#ifdef _WIN32
+  #include "platform/windows/office_cursor.h"
+#endif
+
 constexpr int IDX_START_A = 0;  ///< Control-stream message index for the first stream-start packet.
 constexpr int IDX_START_B = 1;  ///< Control-stream message index for the second stream-start packet.
 constexpr int IDX_INVALIDATE_REF_FRAMES = 2;  ///< Control-stream message index for invalidate ref frames.
@@ -567,6 +571,7 @@ namespace stream {
       platf::feedback_queue_t feedback_queue;  ///< Queue of controller feedback awaiting control-channel delivery.
       safe::mail_raw_t::event_t<video::hdr_info_t> hdr_queue;  ///< Queue of HDR metadata awaiting control-channel delivery.
       std::chrono::steady_clock::time_point last_rtt_sample_time {};  ///< Timestamp of the most recent ENet peer RTT sample.
+      office::cursor_sender cursor;  ///< Last shape delivered to this peer.
     } control;  ///< Runtime state for the encrypted GameStream control channel.
 
     std::shared_ptr<congestion_controller_t> congestion;  ///< Per-session adaptive FEC and lightweight ABR controller.
@@ -1385,6 +1390,7 @@ namespace stream {
     auto broadcast_shutdown_event = mail::man->event<bool>(mail::broadcast_shutdown);
     while (!shutdown_event->peek() && !broadcast_shutdown_event->peek()) {
       bool has_session_awaiting_peer = false;
+      bool poll_cursor = false;
 
       {
         auto lg = server->_sessions.lock();
@@ -1427,6 +1433,23 @@ namespace stream {
           if (!session->control.peer) {
             has_session_awaiting_peer = true;
           } else {
+#ifdef _WIN32
+            if (const auto &request = session->config.monitor.office_cursor) {
+              poll_cursor = true;
+              session->control.cursor.update(now, request->load(), office::current_shape, [session](sl_cursor_shape shape) {
+                const std::array<std::uint8_t, 5> message {
+                  SL_OFFICE_PACKET & 0xff,
+                  SL_OFFICE_PACKET >> 8,
+                  1,
+                  0,
+                  static_cast<std::uint8_t>(shape)
+                };
+                std::array<std::uint8_t, sizeof(control_encrypted_t) + crypto::cipher::round_to_pkcs7_padded(message.size()) + crypto::cipher::tag_size> buffer;
+                const auto payload = encode_control(session, util::view(message), buffer);
+                return !payload.empty() && !session->broadcast_ref->control_server.send(payload, session->control.peer);
+              });
+            }
+#endif
             auto &feedback_queue = session->control.feedback_queue;
             while (feedback_queue->peek()) {
               auto feedback_msg = feedback_queue->pop();
@@ -1457,7 +1480,7 @@ namespace stream {
         break;
       }
 
-      server->iterate(150ms);
+      server->iterate(poll_cursor ? 8ms : 150ms);
     }
 
     // Let all remaining connections know the server is shutting down

@@ -855,7 +855,8 @@ namespace config {
     0,  // max_bitrate
     0,  // minimum_fps_target (0 = framerate)
     "auto"s,  // encoding_quality_preset
-    true  // virtual_display_sync_resolution
+    true,  // virtual_display_sync_resolution
+    true  // keep_headless_vdd
   };
 
   /**
@@ -1942,6 +1943,9 @@ namespace config {
     bool virtual_display_sync_enabled = video.virtual_display_sync_resolution.load();
     bool_f(vars, "virtual_display_sync_resolution", virtual_display_sync_enabled);
     video.virtual_display_sync_resolution.store(virtual_display_sync_enabled);
+    bool keep_headless_vdd_enabled = video.keep_headless_vdd.load();
+    bool_f(vars, "keep_headless_vdd", keep_headless_vdd_enabled);
+    video.keep_headless_vdd.store(keep_headless_vdd_enabled);
 
     generic_f(vars, "dd_configuration_option", video.dd.configuration_option, dd::config_option_from_view);
     generic_f(vars, "dd_resolution_option", video.dd.resolution_option, dd::resolution_option_from_view);

@@ -3459,8 +3459,8 @@ namespace video {
     });
 
     const auto frame_wait = [&](int fps) {
-      const auto minimum = (config::video.minimum_fps_target > 0.0) ? config::video.minimum_fps_target : (fps / 2);
-      return std::chrono::duration<double, std::milli> {1000.0 / (config.manual_settings ? std::clamp(minimum, 1.0, double(fps)) : minimum)};
+      const auto minimum = office::minimum_fps(config::video.minimum_fps_target, fps, !!config.office_cursor, !!config.manual_settings);
+      return std::chrono::duration<double, std::milli> {1000.0 / minimum};
     };
     auto max_frametime = frame_wait(config.framerate);
     BOOST_LOG(info) << "Minimum FPS target set to ~"sv << 1000.0 / max_frametime.count() << "fps ("sv << max_frametime.count() << "ms)"sv;
@@ -4037,7 +4037,8 @@ namespace video {
                                         (!config.required_display_id.empty() ?
                                            display_device::map_output_name(config.required_display_id) :
                                            display_device::map_output_name(config::video.output_name));
-    auto ref = acquire_capture_pool(target_output);
+    // Never share cursor-free textures with a conventional Moonlight session.
+    auto ref = acquire_capture_pool(config.office_cursor ? "office:" + target_output : target_output);
     if (!ref) {
       return;
     }
@@ -4099,6 +4100,9 @@ namespace video {
         continue;
       }
       display->capture_subscribers.store(ref.entry->subscriber_count.load(std::memory_order_acquire), std::memory_order_release);
+      if (config.office_cursor) {
+        config.office_cursor->store(display->cursor_free);
+      }
 
       auto &encoder = *ref->encoder_p;
 
@@ -4184,6 +4188,9 @@ namespace video {
     if (encoder_p->flags & PARALLEL_ENCODING) {
       capture_async(std::move(mail), config, channel_data);
     } else {
+      // The synchronous path shares one capture across clients and cannot acknowledge
+      // cursor isolation. Keep its original video cursor for every subscriber.
+      config.office_cursor.reset();
       safe::signal_t join_event;
       auto ref = capture_thread_sync.ref();
       ref->encode_session_ctx_queue.raise(sync_session_ctx_t {

@@ -107,7 +107,7 @@ git submodule update --init --recursive --depth 1 -- third-party/build-deps thir
 - **第二阶段落地状态（已完成并实测通过）**：
   - 无显示器直连 `SideLanternVDD`（含空拓扑 `activate_headless_single_display`、零主屏 `select_stream_display` 放行、锁屏门控绕过、`active_primary_vdd_key` 与真无头安全卸载 `allow_sole_when_headless`，以及原版 Moonlight 省略模式自动走无头 `primary`）已实现并提交。
   - 顺手修复上游 Windows 隐藏死锁：`promote_secondary_display_unlocked()` 持有非递归 `DD_DATA.mutex` 调用 `enumerate_mttvdd_targets()` 会自死锁，已拆出 `enumerate_mttvdd_targets_unlocked()`（`*Display*:*Nvhttp*:*NVHttp*` 共 245/245 单测通过）。
-  - **实测调优经验**：4K 下 30 FPS 鼠标明显发飘（帧间隔 33.3 ms + 视频流光标延迟），切到 **120 Hz** 后跟手度接近本地；静态桌面码率偏高（500~700 KB/s）根因是 `minimum_fps_target` 默认为 0 时按 `fps / 2` 保底编码（120Hz 静态也编 60 帧/秒），可在 `C:\ProgramData\SideLantern\sunshine.conf` 中调低 `minimum_fps_target`（如 `5`~`10`）大幅省流量。
+  - **串流调优**：当前双机配置与目标见根目录 [AGENTS.md](../../AGENTS.md)。历史体验为 4K 30 FPS 鼠标发飘、120 FPS 更跟手。正式配置在 `C:\ProgramData\SideLantern\host\config\sunshine.conf`。NVENC 路径中 `minimum_fps_target = 0` 默认按请求帧率一半保底（60 FPS 时约 30 FPS）。只有缺少新画面时降低至 5~10 才能减少重复编码，不能限制持续更新的帧率。先核对实际配置和日志，再对比同场景流量。
   - **当前已知产品限制**：SideLantern 剪贴板同步（v1）仅支持纯 UTF-8 文本（最大 1 MiB），不支持图片/富文本/文件粘贴。
 - **已知 OS 边界坑（魔改也无法绕过 Windows 自身机制）**：
   - 挂着 Windows RDP（3389 / `rdp-tcp#0`）期间，RDP 会接管桌面图形上下文，`sunshine.exe` 运行在 Console 会话中看不到 RDP 桌面；用完 RDP 仍需管理员执行 `tscon 1 /dest:console` 将会话交回本地控制台。
@@ -121,3 +121,20 @@ git submodule update --init --recursive --depth 1 -- third-party/build-deps thir
   - 被控端（本机）：`BIRD-PC`，EasyTier IP `10.144.144.2`（目前无物理显示器）
   - 主控端（测试机）：`DESKTOP-DKG5ITG`，EasyTier IP `10.144.144.1`，支持免密 SSH：`ssh dingbao@10.144.144.1`
 - **沟通风格**：用户为编程小白，解释方案、报错原因、Git 概念和改动影响时请使用**通俗直白的中文**，少堆砌生僻术语；涉及较大改动或存在多种取舍时先说明影响并征得确认。
+
+## 8. 双机办公串流的构建和核验
+
+- 默认双机、客户端设置和目标见 [AGENTS.md](../../AGENTS.md)。办公模式需要同时更新主机 `sunshine.exe` 和主控端 `sidelantern-player.exe`。无需重编外壳或驱动。用户要求只编译测试时，两个安装目录和现有服务保持原样。
+- 主机沿用第 3 节的构建目录。播放器使用独立的 FFmpeg player 配置，不能用主机的精简编码库代替。以下每条命令均通过第 2 节的 MSYS2 UCRT64 入口在仓库根执行，第一条仅在缺少该依赖或更新 FFmpeg 时运行。
+
+```text
+./scripts/build-trimmed-ffmpeg.sh --profile player --cache-dir cmake-build-ucrt64/ffmpeg-cache --work-dir cmake-build-ucrt64/ffmpeg-player-work --output-dir cmake-build-ucrt64/trimmed-ffmpeg --jobs 18
+cmake -S player -B cmake-build-ucrt64/cmake-build-player -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DSUNSHINE_FFMPEG_DIR=D:/ReactWailsGo/SideLantern/cmake-build-ucrt64/trimmed-ffmpeg/ffmpeg-player
+ninja -C cmake-build-ucrt64/cmake-build-player sidelantern-player test_sidelantern_player
+ctest --test-dir cmake-build-ucrt64/cmake-build-player --output-on-failure
+```
+
+- `player/cmake/office.cmake` 仅在构建目录为固定版本的 Moonlight 生成协商和接收代码。升级子模块时需核对两个插入点及控制消息结构，保持子模块本身干净。
+- 主机在 `cmake-build-ucrt64/tests` 下执行 `SL_TEST_OFFICE_CAPTURE=1 ./test_sunshine.exe --gtest_filter=OfficeMode.*:ClientAuthorizationTest.*` 可对现有桌面进行不落盘的采集验证。用户正在远程工作时，注意原有 `MouseInputs/MouseHIDTest.*` 会真实移动鼠标。
+- 核对新版运行状态时，主机日志应出现 `Office mode: cursor-free WGC capture`，播放器日志应出现 `office cursor=local`。主机无法排除指针时使用视频内指针，避免双光标。标准形状在客户端本地切换，自定义光标暂以箭头显示。鼠标移动不依赖视频往返，点击结果、光标形状变化仍受网络延迟影响。
+- 查看上传速率须区分保底和实际帧率。完全相同的画面可跳过，文字光标闪烁、悬停效果、动画等真实像素变化仍会触发编码。300 KB/s 是典型办公负载的测试目标，未做限速。

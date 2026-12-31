@@ -1041,6 +1041,16 @@ namespace platf {
    * @param hwdevice_type enables possible use of hardware encoder
    */
   std::shared_ptr<display_t> display(mem_type_e hwdevice_type, const std::string &display_name, const video::config_t &config) {
+    // A virtual display may already have the software cursor baked into DXGI duplication.
+    // WGC can exclude it before the very first frame, even on a headless output.
+    if (config.office_cursor && hwdevice_type == mem_type_e::dxgi) {
+      auto disp = std::make_shared<dxgi::display_wgc_vram_t>();
+      if (!disp->init(config, display_name)) {
+        BOOST_LOG(info) << "Office mode: cursor-free WGC capture"sv;
+        return disp;
+      }
+      BOOST_LOG(warning) << "Office capture unavailable, retaining the video pointer"sv;
+    }
     if (config::video.capture == "ddx" || config::video.capture.empty()) {
       if (hwdevice_type == mem_type_e::dxgi) {
         auto disp = std::make_shared<dxgi::display_ddup_vram_t>();

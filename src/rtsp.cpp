@@ -2049,6 +2049,11 @@ namespace rtsp_stream {
     }
 
     config.monitor.required_display_id = session.required_display_id;
+#ifdef _WIN32
+    if (const auto it = args.find(SL_OFFICE_ATTRIBUTE); it != args.end()) {
+      config.monitor.office_cursor = office::negotiate(it->second, config.controlProtocolType);
+    }
+#endif
     attach_manual_video_settings(
       config.monitor,
       session.manual_video,

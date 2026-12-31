@@ -2476,6 +2476,15 @@ namespace nvhttp {
           // Defer terminating primary sessions until after mandatory encryption and parameter
           // preconditions succeed so a rejected takeover request never drops active viewers.
           pending_primary_takeover = true;
+#ifdef _WIN32
+          // Keep the sole VDD alive across handoff. Recreating it while the old
+          // claim still owns the same virtual display can tear down the new screen.
+          if (requested_mode == stream_mode_e::primary) {
+            if (auto current = rtsp_stream::current_primary_capture_display(); current && current->display_claim && display_device::is_dynamic_vdd_device_id(current->required_display_id)) {
+              return stream_request_t {requested_mode, {}, std::move(current), false, true, false};
+            }
+          }
+#endif
         } else if (summary.primary_active) {
           if (auto current = rtsp_stream::current_primary_capture_display()) {
             return stream_request_t {requested_mode, {}, std::move(current), false, false, false};
@@ -2600,6 +2609,10 @@ namespace nvhttp {
         ticket.display_claim = request.current_display->display_claim;
         if (!ticket.required_display_id.empty()) {
           ticket.output_name = display_device::map_output_name(ticket.required_display_id);
+          if ((request.pending_primary_takeover || request.pending_secondary_takeover) && ticket.output_name.empty()) {
+            reject_stream_mode(tree, 503, "display_preparation_failed", ticket.stream_mode);
+            return false;
+          }
         }
         return true;
       }
@@ -2630,6 +2643,23 @@ namespace nvhttp {
       ticket.required_display_id = request.display.device_id;
       ticket.output_name = capture_output;
       return true;
+    }
+
+    /**
+     * @brief Commit takeover only after display preparation and application launch succeeded.
+     * @param request Validated launch or resume intent, retaining any shared display claim.
+     * @param ticket Prepared replacement, published after removing the old tickets.
+     */
+    void publish_stream_request(const stream_request_t &request, const std::shared_ptr<rtsp_stream::launch_session_t> &ticket) {
+      if (request.pending_primary_takeover) {
+        BOOST_LOG(info) << "Primary takeover ready; terminating only primary sessions."sv;
+        (void) rtsp_stream::terminate_primary_sessions();
+      }
+      if (request.pending_secondary_takeover) {
+        BOOST_LOG(info) << "Secondary takeover ready; terminating only secondary sessions."sv;
+        (void) rtsp_stream::terminate_secondary_sessions();
+      }
+      rtsp_stream::launch_session_raise(ticket);
     }
 
     /**
@@ -2909,15 +2939,6 @@ namespace nvhttp {
       return;
     }
 
-    if (stream_request->pending_primary_takeover) {
-      BOOST_LOG(info) << "Primary takeover requested; terminating only primary sessions."sv;
-      (void) rtsp_stream::terminate_primary_sessions();
-    }
-    if (stream_request->pending_secondary_takeover) {
-      BOOST_LOG(info) << "Secondary takeover requested; terminating only secondary sessions."sv;
-      (void) rtsp_stream::terminate_secondary_sessions();
-    }
-
     if (!stream_request->mode && !stream_request->current_display && rtsp_stream::session_count() == 0) {
       // The display should be restored in case something fails as there are no other sessions.
       revert_display_configuration = true;
@@ -2966,7 +2987,7 @@ namespace nvhttp {
     );
     tree.put("root.gamesession", 1);
 
-    rtsp_stream::launch_session_raise(launch_session);
+    publish_stream_request(*stream_request, launch_session);
 
     // Stream was started successfully, we will revert the config when the app or session terminates
     revert_display_configuration = false;
@@ -3060,15 +3081,6 @@ namespace nvhttp {
       return;
     }
 
-    if (stream_request->pending_primary_takeover) {
-      BOOST_LOG(info) << "Primary takeover requested; terminating only primary sessions."sv;
-      (void) rtsp_stream::terminate_primary_sessions();
-    }
-    if (stream_request->pending_secondary_takeover) {
-      BOOST_LOG(info) << "Secondary takeover requested; terminating only secondary sessions."sv;
-      (void) rtsp_stream::terminate_secondary_sessions();
-    }
-
     if (no_active_sessions && !stream_request->mode) {
       // We want to prepare display only if there are no active sessions at
       // the moment. This should be done before probing encoders as it could
@@ -3104,7 +3116,7 @@ namespace nvhttp {
     );
     tree.put("root.resume", 1);
 
-    rtsp_stream::launch_session_raise(launch_session);
+    publish_stream_request(*stream_request, launch_session);
   }
 
   namespace {

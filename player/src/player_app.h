@@ -16,6 +16,7 @@
   #include "macos_key_capture.h"
   #include "macos_metal_presenter.h"
 #elif defined(_WIN32)
+  #include "office_cursor.h"
   #include "windows_d3d11_presenter.h"
 #endif
 
@@ -359,6 +360,9 @@ namespace sidelantern::player {
     bool show_stats_overlay_ = false;  ///< Current `showStatsOverlay` HUD visibility flag.
     StatsOverlayCache stats_overlay_cache_;  ///< Cached RGBA32 sRGB texture for the 6-line performance HUD.
     bool absolute_mouse_mode_ = false;  ///< `true` when configured for absolute mouse mode.
+#if defined(_WIN32)
+    OfficeCursor office_cursor_;  ///< Independent native cursor for absolute desktop input.
+#endif
     bool mouse_captured_ = false;  ///< Current relative mouse capture toggle.
     bool window_focused_ = false;  ///< `true` while the SDL player window holds input focus.
 #if defined(__APPLE__)

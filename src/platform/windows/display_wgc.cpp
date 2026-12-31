@@ -165,6 +165,13 @@ namespace platf::dxgi {
       BOOST_LOG(warning) << "Screen capture may be capped to 60fps on this device for this release of Windows: failed to set MinUpdateInterval: [0x"sv << util::hex(e.code()).to_string_view() << ']';
     }
     try {
+      if (config.office_cursor) {
+        capture_session.IsCursorCaptureEnabled(false);
+        if (capture_session.IsCursorCaptureEnabled()) {
+          return -1;
+        }
+        display->cursor_free = true;
+      }
       capture_session.StartCapture();
     } catch (winrt::hresult_error &e) {
       BOOST_LOG(error) << "Screen capture is not supported on this device for this release of Windows: failed to start capture: [0x"sv << util::hex(e.code()).to_string_view() << ']';
@@ -268,7 +275,9 @@ namespace platf::dxgi {
     HRESULT status;
     texture2d_t src;
     uint64_t frame_qpc;
-    dup.set_cursor_visible(cursor_visible);
+    if (!cursor_free) {
+      dup.set_cursor_visible(cursor_visible);
+    }
     auto capture_status = dup.next_frame(timeout, &src, frame_qpc);
     if (capture_status != capture_e::ok) {
       return capture_status;

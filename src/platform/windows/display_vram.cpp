@@ -1860,7 +1860,9 @@ namespace platf::dxgi {
   capture_e display_wgc_vram_t::snapshot(const pull_free_image_cb_t &pull_free_image_cb, std::shared_ptr<platf::img_t> &img_out, std::chrono::milliseconds timeout, bool cursor_visible) {
     texture2d_t src;
     uint64_t frame_qpc;
-    dup.set_cursor_visible(cursor_visible);
+    if (!cursor_free) {
+      dup.set_cursor_visible(cursor_visible);
+    }
     auto capture_status = dup.next_frame(timeout, &src, frame_qpc);
     if (capture_status != capture_e::ok) {
       return capture_status;
@@ -1882,6 +1884,10 @@ namespace platf::dxgi {
     if (capture_format != desc.Format) {
       BOOST_LOG(info) << "Capture format changed ["sv << dxgi_format_to_string(capture_format) << " -> "sv << dxgi_format_to_string(desc.Format) << ']';
       return capture_e::reinit;
+    }
+
+    if (cursor_free && desktop_frames.duplicate(device_ctx.get(), src.get())) {
+      return capture_e::timeout;
     }
 
     std::shared_ptr<platf::img_t> img;

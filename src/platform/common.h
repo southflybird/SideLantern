@@ -737,6 +737,8 @@ namespace platf {
    */
   class display_t {
   public:
+    bool cursor_free = false;  ///< Backend excluded the pointer before the first captured frame.
+
     /**
      * @brief Callback for when a new image is ready.
      * When display has a new image ready or a timeout occurs, this callback will be called with the image.

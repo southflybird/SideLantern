@@ -15,6 +15,7 @@
 #include <winrt/windows.graphics.capture.h>
 
 // local includes
+#include "office_frames.h"
 #include "src/platform/common.h"
 #include "src/utility.h"
 #include "src/video.h"
@@ -844,6 +845,7 @@ namespace platf::dxgi {
    */
   class display_wgc_vram_t: public display_vram_t {
     wgc_capture_t dup;
+    office::frame_filter desktop_frames;  ///< Exclude repeated WGC images in office sessions.
 
   public:
     /**

@@ -320,6 +320,11 @@ namespace sidelantern::player {
       }
 
       drain_ipc_commands();
+#if defined(_WIN32)
+      if (absolute_mouse_mode_) {
+        office_cursor_.update(streaming_.load() && window_focused_ && SDL_GetMouseFocus() == window_);
+      }
+#endif
       render_if_needed(force_redraw);
       maybe_emit_stats();
     }
@@ -570,6 +575,9 @@ namespace sidelantern::player {
     show_stats_overlay_ = cmd.show_stats_overlay;
     stats_overlay_cache_.reset();
     absolute_mouse_mode_ = (cmd.mouse_mode == "absolute");
+#if defined(_WIN32)
+    sl_office_reset(absolute_mouse_mode_);
+#endif
     fullscreen_ = cmd.fullscreen;
     mouse_captured_ = false;
     window_focused_ = (SDL_GetWindowFlags(window_) & SDL_WINDOW_INPUT_FOCUS) != 0;
@@ -644,6 +652,12 @@ namespace sidelantern::player {
 
     if (window_ != nullptr) {
       SDL_SetWindowRelativeMouseMode(window_, false);
+#if defined(_WIN32)
+      if (absolute_mouse_mode_) {
+        office_cursor_.reset();
+      }
+      sl_office_reset(false);
+#endif
       SDL_SetWindowKeyboardGrab(window_, false);
     }
     if (texture_ != nullptr) {
@@ -931,6 +945,12 @@ namespace sidelantern::player {
   }
 
   bool PlayerApp::handle_local_hotkey(SDL_Scancode scancode, uint16_t effective_mod) {
+#if defined(_WIN32)
+    if (absolute_mouse_mode_ && sl_office_shape() != SL_VIDEO_CURSOR && scancode == SDL_SCANCODE_N && (effective_mod & SDL_KMOD_CTRL) && (effective_mod & SDL_KMOD_ALT) && (effective_mod & SDL_KMOD_SHIFT)) {
+      // The legacy host shortcut toggles cursor composition across all conventional sessions.
+      return true;
+    }
+#endif
     const LocalHotkey hotkey = detect_local_hotkey(scancode, effective_mod);
     if (hotkey == LocalHotkey::Quit) {
       release_pressed_keys();
@@ -939,6 +959,13 @@ namespace sidelantern::player {
     }
     if (hotkey == LocalHotkey::ToggleGrab) {
       release_pressed_keys();
+#if defined(_WIN32)
+      if (absolute_mouse_mode_) {
+        // Relative mode hides the only remaining pointer on cursor-free streams.
+        SDL_SetWindowMouseGrab(window_, !SDL_GetWindowMouseGrab(window_));
+        return true;
+      }
+#endif
       mouse_captured_ = !mouse_captured_;
       apply_input_grab();
       return true;

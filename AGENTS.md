@@ -1,4 +1,13 @@
 > **[自用魔改分支说明]** 本仓库为个人魔改分支，请优先阅读 [.agents/rules/custom-fork.md](.agents/rules/custom-fork.md)（含本机 MSYS2 路径、双远程 Git 同步流程、单文件编译部署与无显示器虚拟屏改造规范）。
+
+## 自用分支默认场景（两台机器之间远程编程）
+
+- **连接方向**：主控端 `DESKTOP-DKG5ITG`（2020 款 MacBook Pro，运行 Windows 10，EasyTier `10.144.144.1`，免密 SSH `ssh dingbao@10.144.144.1`）通过 SideLantern 连接被控端本机 `BIRD-PC`（Windows 11，EasyTier `10.144.144.2:47989`，无实体显示器，使用 SideLanternVDD 虚拟主屏）。默认按这对机器排查，无需用户重复描述。用户可能正依赖该连接工作，排查优先只读，重启服务、替换程序或切屏前先确认断连时机。
+- **路径**：两端安装在 `C:\Program Files\SideLantern`。本机正式服务配置为 `C:\ProgramData\SideLantern\host\config\sunshine.conf`（需管理员权限），勿误改用户目录中的旧副本。客户端查看 `%LOCALAPPDATA%\SideLantern\client-state.json` 的 `streamSettings` 和同目录下的 `logs\player.log`，实际协商以最近一次会话日志为准。
+- **客户端基线**（用户最近更新）：3840×2160、60 FPS、HEVC/H.265、HDR 关、主显示器、全屏、绝对鼠标、捕获系统快捷键开。双向剪贴板、主机同时播放声音、性能浮层均关，麦克风按主机需求自动开启。局域网 **20 Mbps**，远程（Tailscale）30 Mbps。系统级 EasyTier P2P 直连曾实测走 `route=manual`、D3D11VA 硬解，勿仅凭跨网就套用 Tailscale 档。早期截图中的 40 Mbps 和相对鼠标已过时，原版切到绝对模式会出现双光标跟随。
+- **自用办公模式**：Windows 新版播放器沿用绝对鼠标入口，以 `x-sidelantern-office:1` 协商。新版主机使用无指针 WGC 采集和 GPU 重复帧过滤，静态保底至多 5 FPS，有变化仍按 4K 60 FPS 请求处理。客户端按主机形状消息显示本地指针。相对模式保持原有行为。仅在工作区编译、测试不代表已安装，排查时先区分两端正式程序和工作区版本。
+- **优化目标**：日常办公、写代码和选字优先保持 4K 文字清晰，鼠标尽量像 Windows RDP 一样跟手。用 `D:\ReactWailsGo\HomeBeacon` 中对端 `10.144.144.1` 的上传曲线比较相同工作负载，目标是小范围变化时平均约 300 KB/s。原截图瞬时 642 KB/s、5 分钟均值 318 KB/s。分别看静止、移鼠标、打字和滚动，区分瞬时峰值、区间均值与视频请求码率。
+
 > 以下为上游原版 `AGENTS.md` 内容（保持原样以减少后续合并冲突）：
 
 ## SideLantern Worker Skills

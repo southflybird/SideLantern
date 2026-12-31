@@ -1,0 +1,35 @@
+/**
+ * @file src/platform/windows/office_frames.h
+ * @brief Pixel comparison for virtual displays which present an unchanged desktop repeatedly.
+ */
+#pragma once
+
+#include <d3d11.h>
+#include <wrl/client.h>
+
+namespace office {
+  /** @brief Single capture-thread GPU resources. Recreated with every WGC display. */
+  class frame_filter {
+  public:
+    /** @brief Compare all RGB pixels on the capture device, reading back only one DWORD. */
+    bool duplicate(ID3D11DeviceContext *context, ID3D11Texture2D *frame);
+
+  private:
+    /** @brief Allocate typed texture views, a change flag and a CPU-readable copy of the flag. */
+    bool initialize(ID3D11Device *device, D3D11_TEXTURE2D_DESC desc);
+
+    /** @brief Keep a private comparison image independent of the WGC frame pool. */
+    struct image {
+      Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;  ///< Private GPU copy.
+      Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> view;  ///< Compute shader input.
+    };
+
+    image previous;  ///< Last captured desktop.
+    image current;  ///< Incoming desktop scratch texture.
+    Microsoft::WRL::ComPtr<ID3D11ComputeShader> shader;  ///< Pixel equality kernel.
+    Microsoft::WRL::ComPtr<ID3D11Buffer> flag;  ///< One nonzero value means the image changed.
+    Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> output;  ///< Writable GPU flag.
+    Microsoft::WRL::ComPtr<ID3D11Buffer> result;  ///< Staging buffer for the single flag.
+    bool disabled = false;  ///< Never suppress frames after a GPU error.
+  };
+}  // namespace office

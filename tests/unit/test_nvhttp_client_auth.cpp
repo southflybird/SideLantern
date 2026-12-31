@@ -578,6 +578,17 @@ TEST_F(ClientAuthorizationTest, InterleavedHttpsRequestsUseTheirOwnPairedIdentit
     EXPECT_EQ(rtsp_stream::test_support::pending_launch_count(), 1u);
     ASSERT_TRUE(rtsp_stream::test_support::pending_launch());
     EXPECT_EQ(rtsp_stream::test_support::pending_launch()->id, 9920u);
+#ifdef _WIN32
+    // A held VDD claim can outlive its output mapping. A failed replacement must
+    // leave the original ticket and claim intact even with all launch fields present.
+    rtsp_stream::launch_session_clear(9920);
+    p_ticket->required_display_id = display_device::dynamic_vdd_device_id("offline-takeover-test");
+    p_ticket->display_claim = std::make_shared<platf::deinit_t>();
+    rtsp_stream::launch_session_raise(p_ticket);
+    const auto unmapped = request_mode("/launch?sidelantern_mode=primary&sidelantern_join_policy=takeover&appid=0&localAudioPlayMode=1&rikeyid=1&rikey=46464646464646464646464646464646").second;
+    EXPECT_NE(unmapped.find("display_preparation_failed"), std::string::npos) << unmapped;
+    EXPECT_EQ(rtsp_stream::test_support::pending_launch(), p_ticket);
+#endif
   }
   EXPECT_EQ(request_mode("/sidelantern/v1/stream-modes", "first").first, "401 Unauthorized");
   const std::string manual_path = "/sidelantern/v1/manual-video";

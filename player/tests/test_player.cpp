@@ -48,6 +48,11 @@
   #include <unistd.h>
 #endif
 
+#if defined(_WIN32)
+/** @brief Exercise the Windows office player without an active stream. */
+bool test_office_cursor();
+#endif
+
 namespace {
 
   using namespace sidelantern::player;
@@ -2899,6 +2904,9 @@ int main() {
   test_macos_present_gate();
   test_windows_d3d11_zero_copy_helpers();
   test_windows_d3d11_teardown_order();
+#if defined(_WIN32)
+  CHECK(test_office_cursor());
+#endif
 
   if (g_failures == 0) {
     std::cout << "All sidelantern-player unit tests passed.\n";
