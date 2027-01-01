@@ -197,6 +197,7 @@ elseif(WIN32)
     target_sources(sidelantern_player_core PRIVATE
         src/windows_d3d11_presenter.cpp
         src/windows_sdr_video.cpp
+        src/windows_chroma.cpp
     )
 endif()
 
@@ -262,6 +263,7 @@ elseif(WIN32)
         winmm
         bcrypt
         d3d11
+        cabinet
         d3dcompiler
         dxgi
         mfplat

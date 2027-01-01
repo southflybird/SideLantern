@@ -5,14 +5,20 @@
 #pragma once
 
 #include <d3d11.h>
+#include <vector>
 #include <wrl/client.h>
 
 namespace office {
   /** @brief Single capture-thread GPU resources. Recreated with every DXGI or WGC display. */
   class frame_filter {
   public:
-    /** @brief Compare all RGB pixels on the capture device, reading back only one DWORD. */
+    /** @brief Compare RGB pixels, optionally recording changed coordinates in the same readback. */
     bool duplicate(ID3D11DeviceContext *context, ID3D11Texture2D *frame);
+
+    /** @brief Enable before the first capture for negotiated static chroma. */
+    bool track = false;
+    /** @brief Exact per-tile revisions survive frame coalescing and dropped captures. */
+    std::vector<unsigned> revisions;
 
     /** @brief Number of changed 16x16 tiles in the last comparison, zero for an unknown result. */
     unsigned changed_tiles() const {
@@ -35,7 +41,7 @@ namespace office {
     unsigned tiles = 0;  ///< Last GPU reduction, read on the capture thread only.
     Microsoft::WRL::ComPtr<ID3D11Buffer> flag;  ///< GPU count of changed tiles.
     Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> output;  ///< Writable GPU flag.
-    Microsoft::WRL::ComPtr<ID3D11Buffer> result;  ///< Staging buffer for the single flag.
+    Microsoft::WRL::ComPtr<ID3D11Buffer> result;  ///< Staging buffer for count and optional dirty bitset.
     bool disabled = false;  ///< Never suppress frames after a GPU error.
   };
 }  // namespace office

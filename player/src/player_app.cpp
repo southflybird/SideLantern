@@ -1742,7 +1742,7 @@ namespace sidelantern::player {
       auto *video_texture = texture_;
 #if defined(_WIN32)
       if (texture_format_ == FramePixelFormat::P010 && texture_colorspace_ == SDL_COLORSPACE_BT709_FULL && !active_start_.hdr) {
-        video_texture = sdr_video_.convert(renderer_, texture_);
+        video_texture = sdr_video_.convert(renderer_, texture_, texture_is_zero_copy_ ? render_frame_.chroma.get() : nullptr, texture_width_, texture_height_);
         if (!video_texture) {
           shared_->emitter->emit_error("SDR_RENDER_FAILED", SDL_GetError());
           running_ = false;

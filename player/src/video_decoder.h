@@ -24,6 +24,7 @@ namespace sidelantern::player {
 
 #if defined(_WIN32)
   class WindowsD3D11Presenter;
+  struct ChromaPicture;
 #endif
 
   /**
@@ -185,6 +186,9 @@ namespace sidelantern::player {
     std::vector<uint8_t> u_or_uv_plane;  ///< Interleaved UV plane (NV12/P010) or U plane (YUV420P) (software path).
     std::vector<uint8_t> v_plane;  ///< V plane samples (YUV420P only, software path).
     uint64_t frame_index = 0;  ///< Monotonically increasing decoded frame sequence number.
+#if defined(_WIN32)
+    std::shared_ptr<ChromaPicture> chroma;  ///< Optional Main10 updates for this exact decoder slot.
+#endif
 
   private:
     void *pixel_buffer_ = nullptr;  ///< Retained `CVPixelBufferRef` when zero-copy is active on macOS.

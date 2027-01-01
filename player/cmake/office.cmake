@@ -30,6 +30,9 @@ office_hook(SdpGenerator [=[    err |= addAttributeString(&optionHead, "x-nv-vid
         if (StreamConfig.colorRange == COLOR_RANGE_FULL && StreamConfig.colorSpace == COLORSPACE_REC_709 &&
             (NegotiatedVideoFormat == VIDEO_FORMAT_H265 || NegotiatedVideoFormat == VIDEO_FORMAT_H265_MAIN10)) {
             err |= addAttributeString(&optionHead, SL_OFFICE_SDR_ATTRIBUTE, "1");
+            if (NegotiatedVideoFormat == VIDEO_FORMAT_H265_MAIN10 && sl_chroma_requested()) {
+                err |= addAttributeString(&optionHead, SL_CHROMA_ATTRIBUTE, "1");
+            }
         }
     }]=])
 office_hook(ControlStream [=[            // Process HDR data immediately]=] [=[

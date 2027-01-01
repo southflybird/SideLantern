@@ -4,6 +4,8 @@
  */
 #pragma once
 
+#include "windows_chroma.h"
+
 #include <array>
 #include <d3d11.h>
 #include <SDL3/SDL.h>
@@ -16,7 +18,7 @@ namespace sidelantern::player {
     /** @brief Compile once before advertising Main10 and check the linear SDR output. */
     bool prepare(SDL_Renderer *renderer);
     /** @brief Convert a decoded texture without mapping GPU memory to the CPU. */
-    SDL_Texture *convert(SDL_Renderer *renderer, SDL_Texture *source);
+    SDL_Texture *convert(SDL_Renderer *renderer, SDL_Texture *source, const ChromaPicture *picture = nullptr, unsigned width = 0, unsigned height = 0);
     /** @brief Release SDL and D3D11 resources before destroying the renderer. */
     void reset();
 
@@ -41,5 +43,6 @@ namespace sidelantern::player {
     std::array<Planes, 3> planes_ {};  ///< Bounded cache matching the shared texture ring.
     size_t next_ = 0;  ///< Next cache replacement.
     SDL_Texture *rgb_ = nullptr;  ///< Owned SDL wrapper of the FP16 output.
+    ChromaOverlay overlay_;  ///< Sparse repairs in visible desktop coordinates.
   };
 }  // namespace sidelantern::player

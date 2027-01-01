@@ -23,6 +23,8 @@ extern "C" {
   #include <CoreMedia/CMFormatDescription.h>
   #include <VideoToolbox/VideoToolbox.h>
 #elif defined(_WIN32)
+  #include "office_bridge.h"
+  #include "windows_chroma.h"
   #include "windows_d3d11_presenter.h"
 #endif
 
@@ -254,6 +256,9 @@ namespace sidelantern::player {
       u_or_uv_plane(std::move(other.u_or_uv_plane)),
       v_plane(std::move(other.v_plane)),
       frame_index(other.frame_index),
+#if defined(_WIN32)
+      chroma(std::move(other.chroma)),
+#endif
       pixel_buffer_(std::exchange(other.pixel_buffer_, nullptr)),
       d3d11_slot_index_(std::exchange(other.d3d11_slot_index_, -1)),
       d3d11_slot_generation_(std::exchange(other.d3d11_slot_generation_, 0)) {
@@ -283,6 +288,9 @@ namespace sidelantern::player {
     u_or_uv_plane = std::move(other.u_or_uv_plane);
     v_plane = std::move(other.v_plane);
     frame_index = other.frame_index;
+#if defined(_WIN32)
+    chroma = std::move(other.chroma);
+#endif
     pixel_buffer_ = std::exchange(other.pixel_buffer_, nullptr);
     d3d11_slot_index_ = std::exchange(other.d3d11_slot_index_, -1);
     d3d11_slot_generation_ = std::exchange(other.d3d11_slot_generation_, 0);
@@ -382,6 +390,9 @@ namespace sidelantern::player {
     }
 
     codec_ctx_->flags |= AV_CODEC_FLAG_LOW_DELAY;
+#if defined(_WIN32)
+    codec_ctx_->flags |= AV_CODEC_FLAG_COPY_OPAQUE;
+#endif
     codec_ctx_->flags2 |= AV_CODEC_FLAG2_FAST;
     codec_ctx_->opaque = this;
 
@@ -809,6 +820,10 @@ namespace sidelantern::player {
       std::lock_guard<std::mutex> lock(frame_mutex_);
       latest_frame_.release_pixel_buffer();
       latest_frame_.set_d3d11_slot(slot_index, generation);
+      latest_frame_.chroma.reset();
+      if (sl_chroma_requested() && d3d11_frame->opaque_ref) {
+        latest_frame_.chroma = *reinterpret_cast<const std::shared_ptr<ChromaPicture> *>(d3d11_frame->opaque_ref->data);
+      }
       latest_frame_.format = fmt;
       latest_frame_.color_matrix = color_matrix;
       latest_frame_.full_range = full_range;
@@ -1002,6 +1017,11 @@ namespace sidelantern::player {
     packet_->data = packet_buffer_.data();
     packet_->size = static_cast<int>(offset);
     packet_->pts = static_cast<int64_t>(decode_unit->presentationTimeUs);
+#if defined(_WIN32)
+    if (sl_chroma_requested()) {
+      attach_chroma(packet_, static_cast<unsigned>(decode_unit->frameNumber), is_idr);
+    }
+#endif
     if (is_idr) {
       packet_->flags |= AV_PKT_FLAG_KEY;
     }

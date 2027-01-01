@@ -762,6 +762,9 @@ namespace video {
 
       const bool was_recovery_idr = force_idr && recovery_idr;
       auto result = device->nvenc->encode_frame(frame_index, force_idr, was_recovery_idr);
+      if (!result.data.empty()) {
+        device->refine(result.data, result.idr || result.after_ref_frame_invalidation);
+      }
       force_idr = false;
       recovery_idr = false;
       if (was_recovery_idr && !result.data.empty()) {
@@ -4045,7 +4048,8 @@ namespace video {
                                            display_device::map_output_name(config.required_display_id) :
                                            display_device::map_output_name(config::video.output_name));
     // Keep FP16 office capture separate from BGRA8 and conventional Moonlight sessions.
-    const auto prefix = config.office_cursor ? (config.dynamicRange ? "office10:" : "office:") : "";
+    const auto prefix = config.static_chroma() ? "office-chroma:" : config.office_cursor ? (config.dynamicRange ? "office10:" : "office:") :
+                                                                                           "";
     auto ref = acquire_capture_pool(prefix + target_output);
     if (!ref) {
       return;

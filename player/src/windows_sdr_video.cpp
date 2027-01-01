@@ -15,6 +15,7 @@ namespace sidelantern::player {
     constexpr char convert_sdr[] = R"(
       Texture2D<float> luma : register(t0);
       Texture2D<float2> chroma : register(t1);
+      Texture2D<uint> detail : register(t2);
       SamplerState bilinear : register(s0);
       RWTexture2D<float4> outputRGB : register(u0);
       [numthreads(16, 16, 1)]
@@ -26,6 +27,9 @@ namespace sidelantern::player {
         float2 coord = (float2(pos.xy) + float2(1.0, 0.5)) / float2(w, h);
         float y = luma.Load(int3(pos.xy, 0)) * (65535.0 / 65472.0);
         float2 uv = (chroma.SampleLevel(bilinear, coord, 0) * 65535.0 - 32768.0) / 65472.0;
+        uint patch = detail.Load(int3(pos.xy,0));
+        if (patch & 0x80000000u)
+          uv = (float2(patch & 1023u, (patch >> 10) & 1023u) - 512.0) / 1023.0;
         float3 rgb = saturate(y + float3(1.5748 * uv.y, -0.187324 * uv.x - 0.468124 * uv.y, 1.8556 * uv.x));
         float3 linearRGB = (rgb <= 0.04045) ? rgb / 12.92 : pow((rgb + 0.055) / 1.055, 2.4);
         outputRGB[pos.xy] = float4(linearRGB, 1);
@@ -115,7 +119,7 @@ namespace sidelantern::player {
     return &entry;
   }
 
-  SDL_Texture *WindowsSdrVideo::convert(SDL_Renderer *renderer, SDL_Texture *source) {
+  SDL_Texture *WindowsSdrVideo::convert(SDL_Renderer *renderer, SDL_Texture *source, const ChromaPicture *picture, unsigned width, unsigned height) {
     if (!shader_ || !sampler_ || !SDL_FlushRenderer(renderer) || !resize(renderer, source->w, source->h)) {
       return nullptr;
     }
@@ -130,18 +134,18 @@ namespace sidelantern::player {
     // SDL caches PS bindings across draws. Restore the previous SRV after writing the target.
     ComPtr<ID3D11ShaderResourceView> previous;
     ctx->PSGetShaderResources(0, 1, &previous);
-    ID3D11ShaderResourceView *empty[2] {};
-    ID3D11ShaderResourceView *inputs[] {input->y.Get(), input->uv.Get()};
+    ID3D11ShaderResourceView *empty[3] {};
+    ID3D11ShaderResourceView *inputs[] {input->y.Get(), input->uv.Get(), overlay_.apply(ctx.Get(), width, height, picture)};
     ID3D11UnorderedAccessView *none = nullptr;
     ID3D11SamplerState *no_sampler = nullptr;
     ctx->PSSetShaderResources(0, 1, empty);
     ctx->CSSetShader(shader_.Get(), nullptr, 0);
-    ctx->CSSetShaderResources(0, 2, inputs);
+    ctx->CSSetShaderResources(0, 3, inputs);
     ctx->CSSetSamplers(0, 1, sampler_.GetAddressOf());
     ctx->CSSetUnorderedAccessViews(0, 1, target_.GetAddressOf(), nullptr);
     ctx->Dispatch((source->w + 15) / 16, (source->h + 15) / 16, 1);
     ctx->CSSetUnorderedAccessViews(0, 1, &none, nullptr);
-    ctx->CSSetShaderResources(0, 2, empty);
+    ctx->CSSetShaderResources(0, 3, empty);
     ctx->CSSetSamplers(0, 1, &no_sampler);
     ctx->CSSetShader(nullptr, nullptr, 0);
     ctx->PSSetShaderResources(0, 1, previous.GetAddressOf());
@@ -155,6 +159,7 @@ namespace sidelantern::player {
     }
     planes_ = {};
     target_.Reset();
+    overlay_ = {};
     sampler_.Reset();
     shader_.Reset();
     device_.Reset();

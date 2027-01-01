@@ -359,9 +359,14 @@ namespace stream {
 
     /** @brief Require recent healthy RTT and ten clean seconds before reducing small-frame parity. */
     [[nodiscard]] bool allow_office_parity_reduction(time_point now = clock_t::now()) const {
+      return office_link_ready(now, std::chrono::seconds(10));
+    }
+
+    /** @brief Gate optional desktop traffic on fresh RTT and an uninterrupted quiet period. */
+    [[nodiscard]] bool office_link_ready(time_point now, std::chrono::seconds quiet) const {
       std::lock_guard lock {mutex_};
       return last_rtt_time_ && now >= *last_rtt_time_ && now - *last_rtt_time_ <= std::chrono::seconds(2) &&
-             now - last_impairment_time_ >= std::chrono::seconds(10) && is_rtt_normal_locked();
+             now - last_impairment_time_ >= quiet && is_rtt_normal_locked();
     }
 
     /** @brief A recovered video packet still invalidates the clean-link observation. */

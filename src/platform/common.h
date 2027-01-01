@@ -676,6 +676,9 @@ namespace platf {
    * @brief NVENC-backed encode device state.
    */
   struct nvenc_encode_device_t: encode_device_t {
+    /** @brief Add negotiated metadata after NVENC releases the input surface. */
+    virtual void refine(std::vector<uint8_t> &data, bool reset) {}
+
     /**
      * @brief Initialize the platform encoder for the client stream configuration.
      *

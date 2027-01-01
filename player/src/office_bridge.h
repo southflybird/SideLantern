@@ -18,6 +18,8 @@ extern "C" {
   void sl_office_select_sdr(const char *offer, int server_codecs, PSTREAM_CONFIGURATION config, int *format);
   /** @brief Return whether to request office mode in this connection's SDP. */
   int sl_office_requested(void);
+  /** @brief Whether this connection negotiated Main10 SDR chroma updates. */
+  int sl_chroma_requested(void);
   /** @brief Accept only one valid shape byte for an opted-in session. */
   void sl_office_receive(const unsigned char *data, int length);
   /** @brief Read the most recent reliable shape transition. */

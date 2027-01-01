@@ -25,6 +25,7 @@ extern "C" {
 #include "display.h"
 #include "misc.h"
 #include "office_capture.h"
+#include "office_chroma.h"
 #include "office_cursor.h"
 #include "src/config.h"
 #include "src/logging.h"
@@ -170,6 +171,7 @@ namespace platf::dxgi {
    * @brief D3D-backed captured image and duplication metadata.
    */
   struct img_d3d_t: public platf::img_t {
+    std::vector<unsigned> revisions;  ///< Snapshot at the same instant as this captured texture.
     // These objects are owned by the display_t's ID3D11Device
     texture2d_t capture_texture;  ///< Capture texture.
     render_target_t capture_rt;  ///< Capture rt.
@@ -553,6 +555,10 @@ namespace platf::dxgi {
 
         // Draw captured frame
         draw(img_ctx.encoder_input_res, out_Y_or_YUV_viewports, out_UV_viewport);
+        if (chroma) {
+          chroma->observe(img.revisions);
+          chroma_source = img.weak_from_this();
+        }
 
         // Release encoder mutex to allow capture code to reuse this image
         img_ctx.encoder_mutex->ReleaseSync(0);
@@ -1086,6 +1092,8 @@ namespace platf::dxgi {
     // convert(). We can't store them in the img_t itself because it is shared
     // amongst multiple hwdevice_t objects (and therefore multiple ID3D11Devices).
     std::map<uint32_t, encoder_img_ctx_t> img_ctx_map;  ///< Encoder resources cached by captured image ID.
+    std::unique_ptr<office::chroma::sender> chroma;  ///< Optional Main10 desktop refinement.
+    std::weak_ptr<const platf::img_t> chroma_source;  ///< Lock only while scheduling a GPU read.
 
     std::shared_ptr<display_base_t> display;  ///< Display capture backend that supplies source textures.
 
@@ -1294,7 +1302,25 @@ namespace platf::dxgi {
       }
 
       base.apply_colorspace(encoder_colorspace);
+      if (client_config.static_chroma() && buffer_format == platf::pix_fmt_e::p010 && client_config.width == base.display->width && client_config.height == base.display->height && base.display->display_rotation <= DXGI_MODE_ROTATION_IDENTITY && base.display->capture_format != DXGI_FORMAT_UNKNOWN) {
+        auto sender = std::make_unique<office::chroma::sender>();
+        const bool linear = base.display->capture_format == DXGI_FORMAT_R16G16B16A16_FLOAT && !config::video.fp16_sdr_gamma_encoded;
+        if (sender->start(base.device.get(), client_config.width, client_config.height, linear, client_config.office_cursor, client_config.congestion)) {
+          base.chroma = std::move(sender);
+          BOOST_LOG(info) << "Office static chroma enabled (Main10, 1:1)";
+        }
+      }
       return base.init_output(nvenc_d3d->get_input_texture(), client_config.width, client_config.height, ::video::colorspace_is_hdr(encoder_colorspace)) == 0;
+    }
+
+    /** @brief Never wait for capture or hold a desktop texture past its normal lifetime. */
+    void refine(std::vector<uint8_t> &data, bool reset) override {
+      if (base.chroma) {
+        if (auto img = base.chroma_source.lock()) {
+          auto &input = base.img_ctx_map.at(static_cast<const img_d3d_t &>(*img).id);
+          base.chroma->refine(base.device_ctx.get(), input.encoder_input_res.get(), input.encoder_mutex.get(), data, reset);
+        }
+      }
     }
 
     /**
@@ -1789,6 +1815,7 @@ namespace platf::dxgi {
     if (img_out) {
       img_out->frame_timestamp = frame_timestamp;
       img_out->changed_tiles = office_capture ? desktop_frames.changed_tiles() : 0;
+      static_cast<img_d3d_t &>(*img_out).revisions = desktop_frames.revisions;
     }
 
     return capture_e::ok;
@@ -1804,6 +1831,7 @@ namespace platf::dxgi {
     }
 
     office_capture = !!config.office_cursor;
+    desktop_frames.track = config.static_chroma();
     if (office_capture) {
       BOOST_LOG(info) << "Office mode: DXGI capture with separate pointer detection"sv;
       return 0;
@@ -1941,6 +1969,7 @@ namespace platf::dxgi {
     if (img_out) {
       img_out->frame_timestamp = frame_timestamp;
       img_out->changed_tiles = desktop_frames.changed_tiles();
+      d3d_img->revisions = desktop_frames.revisions;
     }
 
     return capture_e::ok;
@@ -1951,6 +1980,7 @@ namespace platf::dxgi {
   }
 
   int display_wgc_vram_t::init(const ::video::config_t &config, const std::string &display_name) {
+    desktop_frames.track = config.static_chroma();
     if (display_base_t::init(config, display_name) || dup.init(this, config)) {
       return -1;
     }

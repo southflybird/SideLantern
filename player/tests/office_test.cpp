@@ -25,6 +25,34 @@ extern "C" {
 }
 
 namespace {
+  /** @brief Validate corrected, retained and invalidated colors at a single white/red transition. */
+  bool verify_chroma(SDL_Renderer *renderer, sidelantern::player::WindowsSdrVideo &converter, SDL_Texture *texture, const sidelantern::player::DecodedFrame &frame) {
+    using namespace sidelantern::player;
+    if (!frame.chroma || frame.chroma->delta.patches.empty() || frame.chroma->number != 1) {
+      return false;
+    }
+    const SDL_FRect crop {2912, 0, 320, 180};
+    const SDL_Rect sample {159, 90, 1, 1};
+    auto check = [&](const ChromaPicture &picture, int expected) {
+      auto *rgb = converter.convert(renderer, texture, &picture, frame.width, frame.height);
+      if (!rgb || !SDL_RenderTexture(renderer, rgb, &crop, nullptr)) {
+        return false;
+      }
+      std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> raw(SDL_RenderReadPixels(renderer, &sample), SDL_DestroySurface);
+      std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> pixel(raw ? SDL_ConvertSurface(raw.get(), SDL_PIXELFORMAT_RGBA32) : nullptr, SDL_DestroySurface);
+      Uint8 r, g, b, a;
+      if (!pixel || !SDL_ReadSurfacePixel(pixel.get(), 0, 0, &r, &g, &b, &a)) {
+        return false;
+      }
+      std::fprintf(stderr, "Chroma frame %u RGB %d %d %d\n", picture.number, r, g, b);
+      return r >= 250 && std::abs(g - expected) <= 6 && std::abs(b - expected) <= 6;
+    };
+    auto again = *frame.chroma;
+    again.number = 4;
+    return check(*frame.chroma, 255) && check({2, {}}, 255) &&
+           check({3, {false, {5 * 240 + 191}, {}}}, 228) && check(again, 255) && check({6, {}}, 228);
+  }
+
   /** @brief Decode the host's synthetic 4K IDR and check the actual SDR shader output. */
   bool readback_sdr(SDL_Renderer *renderer, const char *path) {
     using namespace sidelantern::player;
@@ -37,6 +65,25 @@ namespace {
     input.seekg(0);
     if (!input.read(bytes.data(), static_cast<std::streamsize>(bytes.size()))) {
       return false;
+    }
+    const auto suffix = std::getenv("SL_TEST_CHROMA_SEI");
+    if (suffix) {
+      std::ifstream sei(suffix, std::ios::binary | std::ios::ate);
+      const auto count = sei.tellg();
+      if (count <= 0 || count > static_cast<std::streamoff>(office::chroma::max_bytes)) {
+        return false;
+      }
+      sei.seekg(0);
+      const auto offset = bytes.size();
+      bytes.resize(offset + static_cast<size_t>(count) + 127, '\0');
+      if (!sei.read(bytes.data() + offset, static_cast<std::streamsize>(count))) {
+        return false;
+      }
+      sl_office_reset(1, 1, 1);
+      STREAM_CONFIGURATION config {};
+      config.colorSpace = COLORSPACE_REC_709;
+      int format = VIDEO_FORMAT_H265;
+      sl_office_select_sdr(SL_OFFICE_SDR_OFFER "\n" SL_CHROMA_OFFER, SCM_HEVC_MAIN10, &config, &format);
     }
     auto presenter = std::make_shared<WindowsD3D11Presenter>();
     std::string error;
@@ -75,8 +122,9 @@ namespace {
     const SDL_Rect boundary {159, 90, 2, 1};
     const bool drawn = SDL_RenderTexture(renderer, rgb, &crop, nullptr);
     std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> edge(drawn ? SDL_RenderReadPixels(renderer, &boundary) : nullptr, SDL_DestroySurface);
+    const bool corrected = !suffix || verify_chroma(renderer, converter, acquired.texture, frame);
     converter.reset();
-    if (!linear || linear->format != SDL_PIXELFORMAT_RGBA64_FLOAT || !edge) {
+    if (!corrected || !linear || linear->format != SDL_PIXELFORMAT_RGBA64_FLOAT || !edge) {
       return false;
     }
     std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> image(SDL_ConvertSurface(linear.get(), SDL_PIXELFORMAT_RGBA32), SDL_DestroySurface);
@@ -194,11 +242,19 @@ namespace {
 
   /** @brief Exercise actual Moonlight SDP fields for Rec. 709 full range, fallback and HDR isolation. */
   bool office_video() {
-    constexpr auto offer = "sprop-parameter-sets=AAAAAU\n" SL_OFFICE_SDR_OFFER "\r\n";
+    constexpr auto offer = "sprop-parameter-sets=AAAAAU\n" SL_OFFICE_SDR_OFFER "\r\n" SL_CHROMA_OFFER "\r\n";
+    for (auto legacy : {SL_OFFICE_SDR_OFFER, SL_OFFICE_SDR_OFFER "\n" SL_CHROMA_OFFER "0", SL_CHROMA_OFFER}) {
+      if (announcement(true, legacy).find(SL_CHROMA_ATTRIBUTE) != std::string::npos || sl_chroma_requested()) {
+        return false;
+      }
+    }
     for (bool hw : {false, true}) {
       for (int caps : {SCM_HEVC, SCM_HEVC | SCM_HEVC_MAIN10}) {
         const auto sdp = announcement(true, offer, hw, caps);
         const bool ten = hw && (caps & SCM_HEVC_MAIN10);
+        if ((sdp.find(SL_CHROMA_OFFER) != std::string::npos) != ten || sl_chroma_requested() != ten) {
+          return false;
+        }
         if (sdp.find(SL_OFFICE_SDR_OFFER) == std::string::npos || sdp.find("a=x-nv-video[0].encoderCscMode:3") == std::string::npos || sdp.find(ten ? "dynamicRangeMode:1" : "dynamicRangeMode:0") == std::string::npos || NegotiatedVideoFormat != (ten ? VIDEO_FORMAT_H265_MAIN10 : VIDEO_FORMAT_H265) || !(StreamConfig.supportedVideoFormats & NegotiatedVideoFormat)) {
           return false;
         }

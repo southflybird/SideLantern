@@ -1713,6 +1713,7 @@ namespace rtsp_stream {
       ss << "sprop-parameter-sets=AAAAAU"sv << std::endl;
 #ifdef _WIN32
       ss << SL_OFFICE_SDR_OFFER << std::endl;
+      ss << SL_CHROMA_OFFER << std::endl;
 #endif
     }
 
@@ -2058,7 +2059,7 @@ namespace rtsp_stream {
         const auto value = args.find(key);
         return value == args.end() ? std::string_view {} : value->second;
       };
-      config.monitor.office_cursor = office::negotiate(it->second, config.controlProtocolType, attribute(SL_OFFICE_FEC_ATTRIBUTE), attribute(SL_OFFICE_SDR_ATTRIBUTE));
+      config.monitor.office_cursor = office::negotiate(it->second, config.controlProtocolType, attribute(SL_OFFICE_FEC_ATTRIBUTE), attribute(SL_OFFICE_SDR_ATTRIBUTE), attribute(SL_CHROMA_ATTRIBUTE));
     }
 #endif
     attach_manual_video_settings(

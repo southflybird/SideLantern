@@ -545,6 +545,7 @@ TEST(OfficeMode, HardwareComparisonDetectsSinglePixelChangesAndSkipsStatic4K) {
   ASSERT_TRUE(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, &context)));
   for (const auto width : {3840u, 37u}) {
     office::frame_filter filter;
+    filter.track = true;
     D3D11_TEXTURE2D_DESC desc {};
     desc.Width = width;
     desc.Height = width == 3840 ? 2160 : 19;
@@ -577,6 +578,9 @@ TEST(OfficeMode, HardwareComparisonDetectsSinglePixelChangesAndSkipsStatic4K) {
     context->ClearRenderTargetView(view.Get(), white);
     EXPECT_FALSE(filter.duplicate(context.Get(), texture.Get()));
     EXPECT_EQ(filter.changed_tiles(), ((width + 15) / 16) * ((desc.Height + 15) / 16));
+    ASSERT_EQ(filter.revisions.size(), filter.changed_tiles());
+    EXPECT_EQ(filter.revisions.front(), 1u);
+    EXPECT_EQ(filter.revisions.back(), 5u);
   }
 }
 #endif

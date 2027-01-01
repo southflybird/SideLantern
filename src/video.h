@@ -260,6 +260,11 @@ namespace video {
     bool office_sdr() const {
       return office_cursor && office_cursor->sdr && videoFormat == 1 && chromaSamplingType == 0 && encoderCscMode == 3;
     }
+
+    /** @brief Require a negotiated 10-bit SDR stream and bounded 16x16 tile indices. */
+    bool static_chroma() const {
+      return office_sdr() && office_cursor->chroma && dynamicRange == 1 && width > 0 && height > 0 && width <= 8192 && height <= 8192;
+    }
   };
 
   /** @brief Check whether the selected encoder can replace a live video stream. @return True if supported. */

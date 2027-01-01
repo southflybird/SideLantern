@@ -26,7 +26,15 @@ namespace office {
           InterlockedOr(tile, 1);
         }
         GroupMemoryBarrierWithGroupSync();
-        if (index == 0 && tile != 0) InterlockedAdd(changed[0], 1);
+        if (index == 0 && tile != 0) {
+          InterlockedAdd(changed[0], 1);
+          #ifdef TRACK
+          uint w, h;
+          after.GetDimensions(w, h);
+          uint id = (pos.y / 16) * ((w + 15) / 16) + pos.x / 16;
+          InterlockedOr(changed[1 + id / 32], 1u << (id % 32));
+          #endif
+        }
       }
     )";
   }  // namespace
@@ -34,7 +42,8 @@ namespace office {
   bool frame_filter::initialize(ID3D11Device *device, D3D11_TEXTURE2D_DESC desc) {
     Microsoft::WRL::ComPtr<ID3DBlob> code;
     Microsoft::WRL::ComPtr<ID3DBlob> error;
-    if (FAILED(D3DCompile(kernel, sizeof(kernel) - 1, nullptr, nullptr, nullptr, "main", "cs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &error))) {
+    const D3D_SHADER_MACRO macros[] {{"TRACK", "1"}, {}};
+    if (FAILED(D3DCompile(kernel, sizeof(kernel) - 1, nullptr, track ? macros : nullptr, nullptr, "main", "cs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &error))) {
       if (error) {
         BOOST_LOG(warning) << static_cast<const char *>(error->GetBufferPointer());
       }
@@ -53,12 +62,15 @@ namespace office {
       }
     }
     D3D11_BUFFER_DESC buffer {};
-    buffer.ByteWidth = sizeof(UINT);
+    if (track) {
+      revisions.resize(((desc.Width + 15) / 16) * ((desc.Height + 15) / 16));
+    }
+    buffer.ByteWidth = static_cast<UINT>(sizeof(UINT) * (1 + (revisions.size() + 31) / 32));
     buffer.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
     D3D11_UNORDERED_ACCESS_VIEW_DESC view {};
     view.Format = DXGI_FORMAT_R32_UINT;
     view.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
-    view.Buffer.NumElements = 1;
+    view.Buffer.NumElements = buffer.ByteWidth / sizeof(UINT);
     if (FAILED(device->CreateBuffer(&buffer, nullptr, &flag)) || FAILED(device->CreateUnorderedAccessView(flag.Get(), &view, &output))) {
       return false;
     }
@@ -80,6 +92,7 @@ namespace office {
       context->GetDevice(&device);
       if (!initialize(device.Get(), desc)) {
         BOOST_LOG(warning) << "Office frame comparison unavailable, forwarding every capture";
+        revisions.clear();
         disabled = true;
         return false;
       }
@@ -103,10 +116,17 @@ namespace office {
     D3D11_MAPPED_SUBRESOURCE mapped {};
     if (FAILED(context->Map(result.Get(), 0, D3D11_MAP_READ, 0, &mapped))) {
       BOOST_LOG(warning) << "Office frame comparison readback failed, forwarding every capture";
+      revisions.clear();
       disabled = true;
       return false;
     }
     tiles = *static_cast<const UINT *>(mapped.pData);
+    if (tiles) {
+      auto bits = static_cast<const UINT *>(mapped.pData) + 1;
+      for (size_t i = 0; i < revisions.size(); ++i) {
+        revisions[i] += (bits[i / 32] >> (i % 32)) & 1u;
+      }
+    }
     context->Unmap(result.Get(), 0);
     std::swap(previous, current);
     return tiles == 0;
