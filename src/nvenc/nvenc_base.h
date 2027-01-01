@@ -80,9 +80,10 @@ namespace NVENC_NAMESPACE {
      *        No restrictions on the first frame index, but later frame indexes must be subsequent.
      * @param force_idr Whether to encode frame as forced IDR.
      * @param recovery_idr True when this forced IDR is a mid-stream packet-loss recovery IDR.
+     * @param office_page Request a one-picture budget for a stationary desktop page cut.
      * @return Encoded frame.
      */
-    ::nvenc::nvenc_encoded_frame encode_frame(uint64_t frame_index, bool force_idr, bool recovery_idr = false) override;
+    ::nvenc::nvenc_encoded_frame encode_frame(uint64_t frame_index, bool force_idr, bool recovery_idr = false, bool office_page = false) override;
 
     /**
      * @brief Perform reference frame invalidation (RFI) procedure.

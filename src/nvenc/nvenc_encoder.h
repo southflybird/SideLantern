@@ -59,9 +59,10 @@ namespace nvenc {
      * @param frame_index Frame index that uniquely identifies the frame.
      * @param force_idr Whether to encode the frame as a forced IDR.
      * @param recovery_idr True when this forced IDR is a mid-stream packet-loss recovery IDR.
+     * @param office_page Request a one-picture budget for a stationary desktop page cut.
      * @return Encoded frame.
      */
-    virtual nvenc_encoded_frame encode_frame(std::uint64_t frame_index, bool force_idr, bool recovery_idr = false) = 0;
+    virtual nvenc_encoded_frame encode_frame(std::uint64_t frame_index, bool force_idr, bool recovery_idr = false, bool office_page = false) = 0;
 
     /**
      * @brief Invalidate reference frames in the requested range.

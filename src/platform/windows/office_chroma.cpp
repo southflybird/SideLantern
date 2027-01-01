@@ -7,11 +7,13 @@
 #include "src/stream_congestion.h"
 
 #include <d3dcompiler.h>
+#include <numeric>
 
 namespace office::chroma {
   namespace {
     using namespace std::chrono_literals;
     constexpr unsigned capacity = 2048;  ///< Limit a busy desktop to two MiB of staging per pass.
+    constexpr unsigned strong_edge = 0x80000000u;  ///< GPU ranking hint, stripped before transmission.
     // Test both sides of each 16x16 boundary. Use the same FP16 transfer as
     // convert_linear_base.hlsl and carry actual Cb/Cr, never replacement RGB.
     constexpr char kernel[] = R"(
@@ -29,11 +31,14 @@ namespace office::chroma {
         return (x.br - y) / float2(1.8556, 1.5748);
       }
       [numthreads(16,16,1)]
-      void main(uint3 group : SV_GroupID, uint3 pos : SV_DispatchThreadID, uint i : SV_GroupIndex) {
+      void main(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint i : SV_GroupIndex) {
+        uint entry = requested[group.y * 2048 + group.x];
+        if (!entry) return;
+        uint id = entry - 1;
         uint w,h;
         image.GetDimensions(w,h);
-        uint id = group.y * ((w+15)/16) + group.x;
-        if (!requested[id]) return;
+        uint cols = (w+15)/16;
+        uint2 pos = uint2(id % cols, id / cols) * 16 + local.xy;
         if (!i) { edge = 0; slot = 0; }
         GroupMemoryBarrierWithGroupSync();
         uint2 last = uint2(w-1,h-1);
@@ -43,7 +48,12 @@ namespace office::chroma {
                           abs(uv - chroma(min(p + uint2(0,1), last))));
         if ((p.x & 15) == 0 && p.x) diff = max(diff,abs(uv-chroma(p-uint2(1,0))));
         if ((p.y & 15) == 0 && p.y) diff = max(diff,abs(uv-chroma(p-uint2(0,1))));
-        if (any(diff > 0.035)) InterlockedOr(edge,1);
+        if ((local.x == 0 || local.x == 15) && (local.y == 0 || local.y == 15)) {
+          int2 offset = int2(local.x ? 1 : -1, local.y ? 1 : -1);
+          uint2 across = clamp(int2(p) + offset, int2(0,0), int2(last));
+          diff = max(diff, abs(uv - chroma(across)));
+        }
+        if (any(diff > 0.035)) InterlockedOr(edge, any(diff > 0.18) ? 0x80000001u : 1u);
         GroupMemoryBarrierWithGroupSync();
         if (!i && edge) {
           uint n, size;
@@ -51,7 +61,7 @@ namespace office::chroma {
           InterlockedAdd(outputUV[0],1,n);
           if (n < (size-1)/257) {
             slot = 1+n*257;
-            outputUV[slot] = id;
+            outputUV[slot] = id | (edge & 0x80000000u);
           }
         }
         GroupMemoryBarrierWithGroupSync();
@@ -74,7 +84,19 @@ namespace office::chroma {
     pending.resize(columns * rows);
     sent.resize(pending.size());
     stable.resize(pending.size());
-    selected.resize(pending.size());
+    selected.resize(((pending.size() + capacity - 1) / capacity) * capacity);
+    ranked.reserve(capacity);
+    order.resize(pending.size());
+    distance.resize(pending.size());
+    std::iota(order.begin(), order.end(), 0u);
+    for (auto id : order) {
+      const auto x = static_cast<int>(2 * (id % columns) + 1) - static_cast<int>(columns);
+      const auto y = static_cast<int>(2 * (id / columns) + 1) - static_cast<int>(rows);
+      distance[id] = x * x + y * y;
+    }
+    std::sort(order.begin(), order.end(), [&](unsigned a, unsigned b) {
+      return distance[a] < distance[b];
+    });
     const D3D_SHADER_MACRO macros[] {{"LINEAR_RGB", "1"}, {}};
     ptr<ID3DBlob> code;
     ptr<ID3DBlob> error;
@@ -82,14 +104,21 @@ namespace office::chroma {
       return false;
     }
     D3D11_BUFFER_DESC b {};
-    b.ByteWidth = columns * rows * sizeof(unsigned);
+    b.ByteWidth = static_cast<UINT>(selected.size() * sizeof(unsigned));
     b.BindFlags = D3D11_BIND_SHADER_RESOURCE;
     D3D11_SHADER_RESOURCE_VIEW_DESC srv {};
     srv.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
     srv.Format = DXGI_FORMAT_R32_UINT;
-    srv.Buffer.NumElements = columns * rows;
+    srv.Buffer.NumElements = static_cast<UINT>(selected.size());
     if (FAILED(device->CreateBuffer(&b, nullptr, &mask)) || FAILED(device->CreateShaderResourceView(mask.Get(), &srv, &requests))) {
       return false;
+    }
+    if (selected.size() > capacity) {
+      srv.Buffer.FirstElement = capacity;
+      srv.Buffer.NumElements -= capacity;
+      if (FAILED(device->CreateShaderResourceView(mask.Get(), &srv, &remainder))) {
+        return false;
+      }
     }
     b.ByteWidth = sizeof(unsigned) + sizeof(tile) * capacity;
     b.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
@@ -111,15 +140,32 @@ namespace office::chroma {
     delta.dirty.clear();
     active = false;
     ready.clear();
-    std::fill(sent.begin(), sent.end(), 0u);
-    std::fill(pending.begin(), pending.end(), 1u);
+    std::replace(sent.begin(), sent.end(), applied, restore);
+    std::fill(pending.begin(), pending.end(), check);
     scan = true;
     quiet = now + 220ms;
+  }
+
+  void sender::mark_neighbors(unsigned id) {
+    const unsigned x = id % columns;
+    const unsigned y = id / columns;
+    const auto left = x ? x - 1 : 0;
+    const auto right = (std::min) (columns - 1, x + 1);
+    for (unsigned row = y ? y - 1 : 0; row <= (std::min) (rows - 1, y + 1); ++row) {
+      for (unsigned col = left; col <= right; ++col) {
+        const auto neighbor = row * columns + col;
+        if (sent[neighbor] != applied && pending[neighbor] == idle) {
+          pending[neighbor] = check;
+          stable[neighbor] = stable[id];
+        }
+      }
+    }
   }
 
   void sender::observe(const std::vector<unsigned> &versions, clock::time_point now) {
     if (versions.size() != pending.size() || seen.size() != versions.size()) {
       restart(now);
+      std::fill(sent.begin(), sent.end(), absent);
       seen = versions;
       return;
     }
@@ -128,17 +174,22 @@ namespace office::chroma {
       if (seen[i] == versions[i]) {
         continue;
       }
-      if (++count > max_dirty) {
-        restart(now);
-        break;
+      ++count;
+      if (sent[i] == applied) {
+        // The wire limit applies to stale patches, not all changed desktop pixels.
+        if (delta.dirty.size() == max_dirty) {
+          restart(now);
+        } else {
+          delta.dirty.push_back(i);
+        }
       }
-      if (sent[i]) {
-        delta.dirty.push_back(i);
-        sent[i] = 0;
-      }
-      pending[i] = 1;
+      sent[i] = absent;
+      pending[i] = changed;
       stable[i] = now + 220ms;
       scan = true;
+    }
+    if (count > max_dirty) {
+      quiet = now + 220ms;
     }
     seen = versions;
   }
@@ -147,22 +198,45 @@ namespace office::chroma {
     probe = now + 250ms;
     unsigned count = 0;
     bool deferred = false;
-    for (size_t i = 0; i < pending.size(); ++i) {
-      selected[i] = pending[i] && now >= stable[i];
-      count += selected[i];
-      deferred |= pending[i] && !selected[i];
+    for (unsigned id = 0; id < pending.size(); ++id) {
+      if (pending[id] == changed) {
+        mark_neighbors(id);
+        pending[id] = check;
+      }
+    }
+    unsigned restored = 0;
+    for (auto id : order) {
+      if (pending[id] != check) {
+        continue;
+      }
+      if (now >= stable[id]) {
+        selected[count++] = id + 1;
+        if (sent[id] == restore) {
+          std::swap(selected[restored++], selected[count - 1]);
+        }
+      } else {
+        deferred = true;
+      }
     }
     if (!count || !source || (mutex && mutex->AcquireSync(0, 0) != S_OK)) {
       return;
     }
-    ctx->UpdateSubresource(mask.Get(), 0, nullptr, selected.data(), 0, 0);
+    const unsigned padded = ((count + capacity - 1) / capacity) * capacity;
+    std::fill(selected.begin() + count, selected.begin() + padded, 0u);
+    const D3D11_BOX request_range {0, 0, 0, static_cast<UINT>(padded * sizeof(unsigned)), 1, 1};
+    ctx->UpdateSubresource(mask.Get(), 0, &request_range, selected.data(), 0, 0);
     constexpr UINT zero[4] {};
     ctx->ClearUnorderedAccessViewUint(results.Get(), zero);
     ID3D11ShaderResourceView *inputs[] {source, requests.Get()};
     ctx->CSSetShader(shader.Get(), nullptr, 0);
     ctx->CSSetShaderResources(0, 2, inputs);
     ctx->CSSetUnorderedAccessViews(0, 1, results.GetAddressOf(), nullptr);
-    ctx->Dispatch(columns, rows, 1);
+    // Reserve the first pass for previously corrected and central details.
+    ctx->Dispatch((std::min) (count, capacity), 1, 1);
+    if (count > capacity) {
+      ctx->CSSetShaderResources(1, 1, remainder.GetAddressOf());
+      ctx->Dispatch(capacity, padded / capacity - 1, 1);
+    }
     ID3D11ShaderResourceView *empty[2] {};
     ID3D11UnorderedAccessView *none = nullptr;
     ctx->CSSetShaderResources(0, 2, empty);
@@ -176,8 +250,8 @@ namespace office::chroma {
     ctx->CopySubresourceRegion(staging.Get(), 0, 0, 0, 0, output.Get(), 0, &range);
     ctx->Flush();
     submitted = seen;
-    for (size_t i = 0; i < pending.size(); ++i) {
-      pending[i] -= selected[i];
+    for (unsigned i = 0; i < count; ++i) {
+      pending[selected[i] - 1] = idle;
     }
     busy = true;
     scan = deferred;
@@ -195,15 +269,31 @@ namespace office::chroma {
     }
     const auto data = static_cast<const unsigned *>(mapped.pData);
     const auto count = (std::min) (data[0], capacity);
+    ranked.clear();
     for (unsigned i = 0; i < count; ++i) {
-      tile item;
-      std::memcpy(&item, data + 1 + 257 * i, sizeof(item));
-      if (item.id < seen.size() && !pending[item.id] && submitted[item.id] == seen[item.id]) {
-        if (ready.size() == capacity) {
-          ready.pop_back();
-        }
-        ready.push_front({item, submitted[item.id]});
+      const auto offset = 1 + 257 * i;
+      const auto tag = data[offset];
+      const auto id = tag & ~strong_edge;
+      if (id < seen.size() && pending[id] == idle && submitted[id] == seen[id]) {
+        // Keep nearby tile IDs together within each contrast/distance band for compression.
+        const auto band = (~tag & strong_edge) | (sent[id] == restore ? 0u : 0x40000000u) | (distance[id] / 256);
+        ranked.emplace_back((static_cast<std::uint64_t>(band) << 32) | id, offset);
       }
+    }
+    std::sort(ranked.rbegin(), ranked.rend());
+    for (const auto &entry : ranked) {
+      tile item;
+      std::memcpy(&item, data + entry.second, sizeof(item));
+      item.id &= ~strong_edge;
+      if (ready.size() == capacity) {
+        const auto &evicted = ready.back();
+        if (evicted.version == seen[evicted.pixels.id]) {
+          pending[evicted.pixels.id] = idle;
+        }
+        ready.pop_back();
+      }
+      pending[item.id] = queued;
+      ready.push_front({item, submitted[item.id]});
     }
     ctx->Unmap(staging.Get(), 0);
   }
@@ -212,6 +302,7 @@ namespace office::chroma {
     while (!ready.empty() && delta.patches.size() < max_tiles) {
       auto &item = ready.front();
       if (item.version == seen[item.pixels.id]) {
+        pending[item.pixels.id] = idle;
         delta.patches.push_back(item.pixels);
       }
       ready.pop_front();
@@ -220,7 +311,7 @@ namespace office::chroma {
       auto payload = encode(delta);
       if (!payload.empty()) {
         for (auto &item : delta.patches) {
-          sent[item.id] = 1;
+          sent[item.id] = applied;
         }
         active = true;
         frame.insert(frame.end(), payload.begin(), payload.end());
@@ -232,6 +323,7 @@ namespace office::chroma {
       while (delta.patches.size() > keep) {
         if (keep) {
           const auto &item = delta.patches.back();
+          pending[item.id] = queued;
           ready.push_front({item, seen[item.id]});
         }
         delta.patches.pop_back();

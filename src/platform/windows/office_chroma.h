@@ -30,6 +30,8 @@ namespace office::chroma {
   private:
     /** @brief Clear pending and previously delivered state on a new scene or keyframe. */
     void restart(clock::time_point now);
+    /** @brief Recheck both sides of a changed edge without invalidating unchanged source pixels. */
+    void mark_neighbors(unsigned id);
     /** @brief Schedule only tiles that have not yet been checked at their current revision. */
     void dispatch(ID3D11DeviceContext *ctx, ID3D11ShaderResourceView *source, IDXGIKeyedMutex *mutex, clock::time_point now);
     /** @brief Poll one staging resource without waiting for the GPU. */
@@ -41,12 +43,33 @@ namespace office::chroma {
     using ptr = Microsoft::WRL::ComPtr<T>;  ///< Encoder-device GPU resource.
     ptr<ID3D11ComputeShader> shader;  ///< Select sharp chromatic edges.
     ptr<ID3D11Buffer> mask, output, staging;  ///< Tile requests, packed results and CPU readback.
-    ptr<ID3D11ShaderResourceView> requests;  ///< Read-only mask.
+    ptr<ID3D11ShaderResourceView> requests, remainder;  ///< Ordered requests and the lower priority tail.
     ptr<ID3D11UnorderedAccessView> results;  ///< Packed GPU output.
     unsigned columns = 0, rows = 0;  ///< Visible tile grid.
     request_t session;  ///< Input priority.
     std::shared_ptr<stream::congestion_controller_t> congestion;  ///< Recent loss and RTT.
-    std::vector<unsigned> seen, pending, submitted, sent, selected;  ///< Capture revisions and per-tile state.
+
+    /** @brief Coalesce edits on the capture path and expand their neighborhood only on an idle frame. */
+    enum work : unsigned char {
+      idle,  ///< No check needed.
+      changed,  ///< Source revision changed.
+      check,  ///< Waiting for a stable source or an edge scan.
+      queued,  ///< Already captured and waiting for transmission.
+    };
+
+    std::vector<work> pending;  ///< One entry per tile, independent of the client overlay.
+
+    /** @brief A reset erases player pixels but preserves priority for unchanged details. */
+    enum overlay : unsigned char {
+      absent,  ///< No valid overlay for this version.
+      applied,  ///< Invalidate immediately on revision change.
+      restore,  ///< Recheck from the current texture after clearing the overlay.
+    };
+
+    std::vector<overlay> sent;  ///< Client state for each source tile.
+    std::vector<unsigned> seen, submitted, selected;  ///< Capture revisions and compact GPU request list.
+    std::vector<unsigned> order, distance;  ///< Center-out scan order and squared distances computed at startup.
+    std::vector<std::pair<std::uint64_t, unsigned>> ranked;  ///< Lightweight sort keys pointing into the mapped staging buffer.
     std::vector<clock::time_point> stable;  ///< Earliest safe sampling time for each tile.
 
     /** @brief Check the revision again just before transmission, including after a later dispatch. */

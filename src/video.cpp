@@ -38,6 +38,7 @@ extern "C" {
 #include "manual_video_settings.h"
 #include "nvenc/nvenc_encoder.h"
 #include "office_pacing.h"
+#include "office_page.h"
 #include "platform/common.h"
 #include "stream_congestion.h"
 #include "sync.h"
@@ -761,7 +762,7 @@ namespace video {
       }
 
       const bool was_recovery_idr = force_idr && recovery_idr;
-      auto result = device->nvenc->encode_frame(frame_index, force_idr, was_recovery_idr);
+      auto result = device->nvenc->encode_frame(frame_index, force_idr, was_recovery_idr, page.take_boost());
       if (!result.data.empty()) {
         device->refine(result.data, result.idr || result.after_ref_frame_invalidation);
       }
@@ -772,6 +773,8 @@ namespace video {
       }
       return result;
     }
+
+    office::page_refresh page;  ///< One-shot desktop cut and finite idle refresh budget.
 
   private:
     std::unique_ptr<platf::nvenc_encode_device_t> device;
@@ -3574,6 +3577,17 @@ namespace video {
       // bound the wait to the remaining cooldown so static desktops cannot stall recovery.
       if (!immediate_idr || images->peek()) {
         auto wait_timeout = max_frametime;
+        auto *native = config.static_chroma() ? dynamic_cast<nvenc_encode_session_t *>(session.get()) : nullptr;
+        const auto healthy = [&] {
+          return session_encoded_any_frame && !immediate_idr && !manual_applied && abr_applied_bitrate_kbps >= config.bitrate &&
+                 config.congestion && config.congestion->office_link_ready(std::chrono::steady_clock::now(), 2s);
+        };
+        if (native) {
+          if (native->page.pending() && !healthy()) {
+            native->page.cancel();
+          }
+          wait_timeout = native->page.wait(wait_timeout, config.framerate);
+        }
         if (const auto deferred_wait = session->deferred_recovery_idr_wait()) {
           wait_timeout = (std::min) (wait_timeout, std::chrono::duration<double, std::milli> {*deferred_wait});
         }
@@ -3581,6 +3595,9 @@ namespace video {
               return immediate_idr || idr_events->peek() || invalidate_ref_frames_events->peek() || reinit_event.peek() || shutdown_event->peek();
             })) {
           frame_timestamp = img->frame_timestamp;
+          if (native) {
+            native->page.observe(img->changed_tiles, img->width, img->height, healthy());
+          }
           if (session->convert(*img)) {
             BOOST_LOG(error) << "Could not convert image"sv;
             return;
@@ -3588,6 +3605,8 @@ namespace video {
           last_image = std::move(img);
         } else if (!images->running()) {
           break;
+        } else if (native) {
+          native->page.repeat();
         }
         if (!requested_idr_frame && !immediate_idr) {
           session->promote_deferred_recovery_idr();

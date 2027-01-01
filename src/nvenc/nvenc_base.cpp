@@ -793,11 +793,11 @@ namespace NVENC_NAMESPACE {
 
     (void) nvenc_failed(last_status);
     encoder_state.recovery_rc_restore_pending = true;
-    BOOST_LOG(warning) << "NvEnc: failed to restore steady-state RC after recovery IDR: " << last_nvenc_error_string;
+    BOOST_LOG(warning) << "NvEnc: failed to restore steady-state rate control: " << last_nvenc_error_string;
     return false;
   }
 
-  ::nvenc::nvenc_encoded_frame nvenc_base::encode_frame(uint64_t frame_index, bool force_idr, bool recovery_idr) {
+  ::nvenc::nvenc_encoded_frame nvenc_base::encode_frame(uint64_t frame_index, bool force_idr, bool recovery_idr, bool office_page) {
     if (!encoder) {
       return {};
     }
@@ -822,7 +822,7 @@ namespace NVENC_NAMESPACE {
       force_idr && recovery_idr,
       encoder_state.recovery_idr_guard.consecutive_count()
     );
-    const auto recovery_rc = ::nvenc::compute_nvenc_recovery_rc(
+    auto recovery_rc = ::nvenc::compute_nvenc_recovery_rc(
       recovery_policy,
       active_enc_config.rcParams.averageBitRate,
       active_enc_config.rcParams.vbvBufferSize,
@@ -831,6 +831,10 @@ namespace NVENC_NAMESPACE {
       active_enc_config.rcParams.enableMinQP != 0,
       active_enc_config.rcParams.minQP.qpIntra
     );
+
+    if (office_page && !force_idr && !recovery_idr && !recovery_rc.active && !encoder_state.rfi_needs_confirmation && !encoder_state.recovery_rc_restore_pending) {
+      recovery_rc = ::nvenc::compute_nvenc_page_rc(encoder_params.active_bitrate_kbps, ::config::video.max_bitrate, encoder_params.framerate, encoder_params.vbv_percentage_increase, encoder_params.custom_vbv_buf_size);
+    }
 
     bool recovery_override_applied = false;
     if (recovery_rc.active && nvenc && nvenc->nvEncReconfigureEncoder && active_init_params.version != 0) {
@@ -869,7 +873,7 @@ namespace NVENC_NAMESPACE {
       if (!nvenc_failed(reconfig_status)) {
         recovery_override_applied = true;
       } else {
-        BOOST_LOG(debug) << "NvEnc: skipped recovery IDR RC override: " << last_nvenc_error_string;
+        BOOST_LOG(debug) << "NvEnc: skipped single-frame rate control override: " << last_nvenc_error_string;
       }
     }
 

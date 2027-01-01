@@ -252,15 +252,30 @@ namespace nvenc {
   }
 
   /**
-   * @brief Temporary single-frame NVENC rate-control override applied strictly to a WAN/overlay recovery IDR.
+   * @brief Single-picture NVENC rate-control settings shared by recovery and office page transitions.
    */
   struct nvenc_recovery_rc_t {
-    bool active = false;  ///< True when temporary recovery IDR rate-control overrides should be applied.
+    bool active = false;  ///< Apply the temporary rate control settings for one frame.
     bool apply_min_qp = false;  ///< True when `min_qp_intra` should be enforced for the recovery IDR.
     std::uint32_t min_qp_intra = 0;  ///< Effective intra QP floor (`max(existing, policy.min_intra_qp)`).
-    std::uint32_t average_bitrate_bps = 0;  ///< Effective recovery IDR average bitrate in bits per second.
-    std::uint32_t vbv_buffer_size_bits = 0;  ///< Effective recovery IDR VBV buffer size in bits (`0` when custom VBV is disabled).
+    std::uint32_t average_bitrate_bps = 0;  ///< Temporary average bitrate in bits per second.
+    std::uint32_t vbv_buffer_size_bits = 0;  ///< Temporary VBV size in bits (zero when unavailable).
   };
+
+  /** @brief Bound the temporary page budget by the host ceiling and a 220 KiB VBV at any supported FPS. */
+  constexpr nvenc_recovery_rc_t compute_nvenc_page_rc(int steady_kbps, int maximum_kbps, int fps, int vbv_percent, bool custom_vbv) {
+    if (!custom_vbv || steady_kbps <= 0 || steady_kbps >= 80000 || fps < 24 || fps > 240 || vbv_percent < 0 || vbv_percent > 100) {
+      return {};
+    }
+    constexpr int max_bits = 220 * 1024 * 8;
+    const int limit = max_bits * fps / (10 * (100 + vbv_percent));
+    const int target = (std::min) ({steady_kbps * 4, limit, 80000});
+    const auto rc = compute_rate_control(target, maximum_kbps, fps, vbv_percent, true);
+    if (rc.effective_bitrate_kbps <= steady_kbps) {
+      return {};
+    }
+    return {true, false, 0, rc.average_bitrate_bps, rc.vbv_buffer_size_bits};
+  }
 
   /**
    * @brief Derive temporary NVENC rate-control and intra-QP overrides for one WAN/overlay recovery IDR.
